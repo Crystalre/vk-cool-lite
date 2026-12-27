@@ -39,6 +39,10 @@ const STYLE_LABELS = { text: '文字', bar: '进度条', gauge: '环形仪表' }
 const TEXT_METRICS = new Set(['clock', 'clock_short', 'date', 'text']);
 
 const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+export function normalizeRotation(value) {
+  const angle = ((Math.round(Number(value) || 0) % 360) + 360) % 360;
+  return [0, 90, 180, 270].includes(angle) ? angle : 0;
+}
 const rgbToHex = (rgb) =>
   '#' + rgb.map((v) => clamp(Math.round(v), 0, 255).toString(16).padStart(2, '0')).join('');
 const hexToRgb = (hex) => {

@@ -1,7 +1,7 @@
 import { invoke, convertFileSrc } from '@tauri-apps/api/core';
 import { getCurrentWebviewWindow } from '@tauri-apps/api/webviewWindow';
 import { open } from '@tauri-apps/plugin-dialog';
-import { createFreeLayoutEditor } from './free-layout.js';
+import { createFreeLayoutEditor, normalizeRotation } from './free-layout.js';
 
 const state = {
   media_kind: 'builtin',
@@ -9,6 +9,7 @@ const state = {
   media_path: null,
   fps: 24,
   brightness: 88,
+  rotation: 0,
   pushing: true,
   swap_rb: false,
   layout_mode: 'classic',
@@ -89,6 +90,7 @@ const hudBottomRam = document.getElementById('hud-bottom-ram');
 
 const brightnessRange = document.getElementById('brightness-range');
 const brightnessVal = document.getElementById('brightness-val');
+const rotationButtons = document.querySelectorAll('#rotation-seg .seg-btn');
 const pushToggle = document.getElementById('push-toggle');
 const pushStateLabel = document.getElementById('push-state-label');
 
@@ -144,6 +146,12 @@ function setSyncState(mode, msg) {
 }
 
 let currentUiScale = 1;
+
+function applyScreenRotation() {
+  const angle = normalizeRotation(state.rotation);
+  state.rotation = angle;
+  rotationButtons.forEach((btn) => btn.classList.toggle('active', Number(btn.dataset.rotation) === angle));
+}
 
 function updateViewportScale() {
   const vw = window.innerWidth;
@@ -745,6 +753,7 @@ function syncUi() {
   }
 
   freeEditor?.refresh();
+  applyScreenRotation();
   updatePreviewMedia();
   renderTelemetry(lastTelemetry);
   renderDevice(lastDevice);
@@ -762,6 +771,7 @@ function scheduleApply(delayMs = 0, busyMsg = '同步中...') {
       const snap = await invoke('apply_config', { newConfig: { ...state } });
       if (mySeq !== syncSeq) return;
       Object.assign(state, snap.config);
+      applyScreenRotation();
       lastCachedFrames = snap.cached_frames;
       cacheMeta.textContent = `缓存 ${snap.cached_frames} 帧`;
       freeEditor?.refresh();
@@ -838,6 +848,17 @@ document.querySelectorAll('#fps-seg .seg-btn').forEach((btn) => {
     syncUi();
     const msg = state.media_kind === 'video' ? '正在重新采样帧率...' : '同步中...';
     scheduleApply(0, msg);
+  });
+});
+
+// Screen rotation pills
+rotationButtons.forEach((btn) => {
+  btn.addEventListener('click', () => {
+    const next = normalizeRotation(btn.dataset.rotation);
+    if (state.rotation === next) return;
+    state.rotation = next;
+    applyScreenRotation();
+    scheduleApply(0, '旋转屏幕...');
   });
 });
 

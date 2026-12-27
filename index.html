@@ -249,6 +249,14 @@
       container-type: size;
     }
 
+    .screen-content {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      transform-origin: 50% 50%;
+    }
+
     .lcd-media {
       position: absolute;
       inset: 0;
@@ -821,6 +829,7 @@
       z-index: 6;
       touch-action: none;
       overflow: hidden;
+      transform-origin: 50% 50%;
     }
     .fl-box {
       position: absolute;
@@ -926,6 +935,7 @@
 
           <div class="lcd-bezel">
             <div class="lcd-screen" id="lcd-screen">
+              <div class="screen-content" id="screen-content">
               <canvas class="lcd-media" id="theme-canvas"></canvas>
               <canvas class="lcd-media" id="preview-canvas" width="240" height="240" style="display:none"></canvas>
               <img class="lcd-media" id="preview-img" style="display:none" alt="" />
@@ -954,6 +964,7 @@
                   <div class="hud-bottom-ram" id="hud-bottom-ram" style="display:none">RAM --%</div>
                 </div>
               </div>
+              </div>
               <div class="layout-overlay" id="layout-overlay" hidden></div>
             </div>
           </div>
@@ -973,6 +984,15 @@
               <button class="seg-btn active" data-fps="24">24</button>
               <button class="seg-btn" data-fps="30">30</button>
               <button class="seg-btn" data-fps="60">60</button>
+            </div>
+          </div>
+          <div class="ctrl-row">
+            <span class="ctrl-label" title="仅顺时针旋转冷头输出，界面预览保持正向">屏幕旋转</span>
+            <div class="seg" id="rotation-seg" role="group" aria-label="冷头旋转角度" title="仅旋转冷头输出，界面预览保持正向">
+              <button class="seg-btn active" data-rotation="0" title="不旋转">0°</button>
+              <button class="seg-btn" data-rotation="90" title="顺时针旋转 90°">90°</button>
+              <button class="seg-btn" data-rotation="180" title="顺时针旋转 180°">180°</button>
+              <button class="seg-btn" data-rotation="270" title="顺时针旋转 270°">270°</button>
             </div>
           </div>
           <div class="ctrl-row">

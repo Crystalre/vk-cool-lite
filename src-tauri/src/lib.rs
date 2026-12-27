@@ -5,7 +5,10 @@ mod pawnio;
 mod telemetry;
 mod usb_display;
 
-use compositor::{decode_media_frames, detect_media_kind, DisplayConfig, FrameCompositor, MediaKind};
+use compositor::{
+    decode_media_frames, detect_media_kind, normalize_rotation, DisplayConfig, FrameCompositor,
+    MediaKind,
+};
 use free_layout::LayoutMode;
 use parking_lot::Mutex;
 use std::path::PathBuf;
@@ -90,6 +93,7 @@ fn load_persisted_config() -> DisplayConfig {
     if let Ok(text) = std::fs::read_to_string(path) {
         if let Ok(mut cfg) = serde_json::from_str::<DisplayConfig>(&text) {
             cfg.free_layout.sanitize();
+            cfg.rotation = normalize_rotation(cfg.rotation);
             if let Some(ref p) = cfg.media_path {
                 if !std::path::Path::new(p).exists() {
                     cfg.media_kind = MediaKind::Builtin;
@@ -251,8 +255,12 @@ fn spawn_engine_loop(engine: Arc<SharedEngine>) {
                     cfg.show_gpu_freq,
                     cfg.show_ram_usage
                 ) + &format!(
-                    "|{:?}|{:?}|{:?}|{:?}",
-                    telem.gpu_hotspot_temp, telem.gpu_vram_temp, telem.cpu_fan_rpm, telem.gpu_fan_rpm
+                    "|{:?}|{:?}|{:?}|{:?}|{}",
+                    telem.gpu_hotspot_temp,
+                    telem.gpu_vram_temp,
+                    telem.cpu_fan_rpm,
+                    telem.gpu_fan_rpm,
+                    cfg.rotation
                 );
                 if dirty || sig != last_static_sig {
                     let mut comp = engine.compositor.lock();
@@ -311,6 +319,7 @@ async fn apply_config(
         new_config.media_kind = MediaKind::Builtin;
     }
     new_config.free_layout.sanitize();
+    new_config.rotation = normalize_rotation(new_config.rotation);
 
     let old_config = engine.config.lock().clone();
     let media_changed = old_config.media_kind != new_config.media_kind

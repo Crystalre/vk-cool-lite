@@ -14,6 +14,16 @@ use std::process::{Command, Stdio};
 const CREATE_NO_WINDOW: u32 = 0x08000000;
 const PIXEL_COUNT: usize = (FRAME_WIDTH * FRAME_HEIGHT) as usize;
 
+/// Normalize a user-supplied rotation to one of the four supported clockwise quadrants.
+pub fn normalize_rotation(angle: u16) -> u16 {
+    match angle % 360 {
+        90 => 90,
+        180 => 180,
+        270 => 270,
+        _ => 0,
+    }
+}
+
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq)]
 #[serde(rename_all = "lowercase")]
 pub enum MediaKind {
@@ -54,6 +64,8 @@ pub struct DisplayConfig {
     pub media_path: Option<String>,
     pub fps: u32, // 0 = Static, 15, 24, 30
     pub brightness: u8,
+    /// Clockwise screen rotation in degrees: 0, 90, 180 or 270.
+    pub rotation: u16,
     pub pushing: bool,
     pub swap_rb: bool,
     /// `classic` keeps the original watch faces/HUD; `free` renders the editable widget canvas.
@@ -83,6 +95,7 @@ impl Default for DisplayConfig {
             media_path: None,
             fps: 24,
             brightness: 88,
+            rotation: 0,
             pushing: true,
             swap_rb: false,
             layout_mode: LayoutMode::Classic,
@@ -119,8 +132,49 @@ pub struct FrameCompositor {
     free_font: Option<FontArc>,
     /// Reusable working RGB565 pixel buffer (zero per-frame heap allocation)
     work_pixels: Vec<u16>,
+    /// Reusable rotated RGB565 buffer; used when `rotation` is 90/180/270.
+    rotation_pixels: Vec<u16>,
     /// Reusable wire byte buffer (460,800 bytes)
     out_bytes: Vec<u8>,
+}
+
+/// Rotate a full RGB565 frame clockwise into `dst` without allocating.
+fn rotate_pixels(src: &[u16], dst: &mut [u16], rotation: u16) {
+    let w = FRAME_WIDTH as usize;
+    let h = FRAME_HEIGHT as usize;
+    debug_assert_eq!(src.len(), w * h);
+    debug_assert_eq!(dst.len(), w * h);
+    match normalize_rotation(rotation) {
+        0 => dst.copy_from_slice(src),
+        90 => {
+            for sy in 0..h {
+                for sx in 0..w {
+                    let dx = h - 1 - sy;
+                    let dy = sx;
+                    dst[dy * w + dx] = src[sy * w + sx];
+                }
+            }
+        }
+        180 => {
+            for sy in 0..h {
+                for sx in 0..w {
+                    let dx = w - 1 - sx;
+                    let dy = h - 1 - sy;
+                    dst[dy * w + dx] = src[sy * w + sx];
+                }
+            }
+        }
+        270 => {
+            for sy in 0..h {
+                for sx in 0..w {
+                    let dx = sy;
+                    let dy = w - 1 - sx;
+                    dst[dy * w + dx] = src[sy * w + sx];
+                }
+            }
+        }
+        _ => unreachable!(),
+    }
 }
 
 impl FrameCompositor {
@@ -134,6 +188,7 @@ impl FrameCompositor {
             font,
             free_font,
             work_pixels: vec![0u16; PIXEL_COUNT],
+            rotation_pixels: vec![0u16; PIXEL_COUNT],
             out_bytes: vec![0u8; FRAME_BYTES],
         }
     }
@@ -252,6 +307,15 @@ impl FrameCompositor {
 
     /// Apply brightness via integer LUT and encode logical RGB565 little-endian bytes.
     fn encode_work_pixels(&mut self, cfg: &DisplayConfig) -> &[u8] {
+        let rotation = normalize_rotation(cfg.rotation);
+        if rotation != 0 {
+            rotate_pixels(&self.work_pixels, &mut self.rotation_pixels, rotation);
+        }
+        let pixels: &[u16] = if rotation == 0 {
+            &self.work_pixels
+        } else {
+            &self.rotation_pixels
+        };
         let b = cfg.brightness.min(100) as u32;
         let mut r_lut = [0u16; 32];
         let mut g_lut = [0u16; 64];
@@ -268,13 +332,13 @@ impl FrameCompositor {
         // The legacy WinUSB-only R/B swap is therefore intentionally not applied.
         let _ = cfg.swap_rb;
         if cfg.brightness >= 100 {
-            for (i, &px) in self.work_pixels.iter().enumerate() {
+            for (i, &px) in pixels.iter().enumerate() {
                 let bytes = px.to_le_bytes();
                 self.out_bytes[i * 2] = bytes[0];
                 self.out_bytes[i * 2 + 1] = bytes[1];
             }
         } else {
-            for (i, &px) in self.work_pixels.iter().enumerate() {
+            for (i, &px) in pixels.iter().enumerate() {
                 let r = r_lut[((px >> 11) & 0x1F) as usize];
                 let g = g_lut[((px >> 5) & 0x3F) as usize];
                 let bl = b_lut[(px & 0x1F) as usize];
@@ -1272,5 +1336,47 @@ fn draw_text_565(
         }
         x_cursor += scaled.h_advance(gid);
         prev = Some(gid);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rotation_normalizes_to_supported_quadrants() {
+        for (input, expected) in [(0, 0), (90, 90), (180, 180), (270, 270), (360, 0), (450, 90), (45, 0)] {
+            assert_eq!(normalize_rotation(input), expected, "input={input}");
+        }
+    }
+
+    #[test]
+    fn rotation_maps_corners_clockwise() {
+        let w = FRAME_WIDTH as usize;
+        let h = FRAME_HEIGHT as usize;
+        let mut src = vec![0u16; PIXEL_COUNT];
+        src[0] = 1; // top-left
+        src[w - 1] = 2; // top-right
+        src[(h - 1) * w + (w - 1)] = 3; // bottom-right
+        src[(h - 1) * w] = 4; // bottom-left
+        let mut dst = vec![0u16; PIXEL_COUNT];
+
+        rotate_pixels(&src, &mut dst, 90);
+        assert_eq!(dst[w - 1], 1);
+        assert_eq!(dst[(h - 1) * w + (w - 1)], 2);
+        assert_eq!(dst[(h - 1) * w], 3);
+        assert_eq!(dst[0], 4);
+
+        rotate_pixels(&src, &mut dst, 180);
+        assert_eq!(dst[(h - 1) * w + (w - 1)], 1);
+        assert_eq!(dst[(h - 1) * w], 2);
+        assert_eq!(dst[0], 3);
+        assert_eq!(dst[w - 1], 4);
+
+        rotate_pixels(&src, &mut dst, 270);
+        assert_eq!(dst[(h - 1) * w], 1);
+        assert_eq!(dst[0], 2);
+        assert_eq!(dst[w - 1], 3);
+        assert_eq!(dst[(h - 1) * w + (w - 1)], 4);
     }
 }
