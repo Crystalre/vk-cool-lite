@@ -228,7 +228,8 @@ impl FreeLayout {
 
 struct MetricValue {
     text: String,
-    fraction: Option<f32>,
+    /// Raw reading in the metric's own unit (%, °C, W, GHz, MHz). Normalised only when drawing.
+    numeric: Option<f32>,
 }
 
 fn metric_value(metric: Metric, t: &TelemetrySnapshot) -> MetricValue {
@@ -258,7 +259,12 @@ fn metric_value(metric: Metric, t: &TelemetrySnapshot) -> MetricValue {
         Metric::Date => (t.date_str.clone(), None),
         Metric::Text => (String::new(), None),
     };
-    MetricValue { text, fraction: numeric }
+    MetricValue { text, numeric }
+}
+
+/// Convert a raw reading into the 0..=1 fill fraction using the widget's full-scale `limit`.
+fn progress_fraction(raw: Option<f32>, limit: u32) -> Option<f32> {
+    raw.map(|value| (value / limit.max(1) as f32).clamp(0.0, 1.0))
 }
 
 /// Render all widgets back-to-front into a 480x480 RGB565 buffer.
@@ -326,7 +332,7 @@ fn draw_widget(pixels: &mut [u16], font: &FontArc, w: &LayoutWidget, t: &Telemet
     match w.style {
         WidgetStyle::Text => draw_text_style(pixels, font, w, &value, caption, clip, color, secondary),
         WidgetStyle::Bar => draw_bar_style(pixels, font, w, &value, caption, clip, color, secondary, fill),
-        WidgetStyle::Gauge => match value.fraction {
+        WidgetStyle::Gauge => match value.numeric {
             Some(_) => draw_gauge_style(pixels, font, w, &value, caption, clip, color, secondary, fill),
             None => draw_text_style(pixels, font, w, &value, caption, clip, color, secondary),
         },
@@ -422,8 +428,7 @@ fn draw_bar_style(
             radius,
             track_rgba,
         );
-        if let Some(frac) = value.fraction {
-            let frac = frac.clamp(0.0, 1.0);
+        if let Some(frac) = progress_fraction(value.numeric, w.limit) {
             if frac > 0.0 {
                 let fw = (track_w * frac).max(bar_h).min(track_w);
                 blend_rounded_rect_565(
@@ -460,8 +465,7 @@ fn draw_gauge_style(
     let sweep = PI * 1.5;
     let track = [w.fill[0], w.fill[1], w.fill[2], ((fill[3] as u16) * 20 / 100) as u8];
     draw_ring_arc_565(pixels, cx, cy, radius, half_width, start, sweep, track);
-    if let Some(frac) = value.fraction {
-        let frac = frac.clamp(0.0, 1.0);
+    if let Some(frac) = progress_fraction(value.numeric, w.limit) {
         if frac > 0.001 {
             draw_ring_arc_565(pixels, cx, cy, radius, half_width, start, sweep * frac, fill);
             // Rounded moving cap at the end of the progress arc.
@@ -691,7 +695,67 @@ mod tests {
         assert_eq!(metric_value(Metric::Clock, &t).text, "15:06:35");
         assert_eq!(metric_value(Metric::Date, &t).text, "12/27 SUN");
         let v = metric_value(Metric::GpuTemp, &t);
-        assert_eq!(v.fraction, Some(25.0));
+        assert_eq!(v.numeric, Some(25.0));
+    }
+
+    #[test]
+    fn progress_fraction_uses_widget_full_scale() {
+        assert_eq!(progress_fraction(Some(25.0), 100), Some(0.25));
+        assert_eq!(progress_fraction(Some(48.0), 100), Some(0.48));
+        assert_eq!(progress_fraction(Some(150.0), 100), Some(1.0));
+        assert_eq!(progress_fraction(Some(-5.0), 100), Some(0.0));
+        assert!(progress_fraction(None, 100).is_none());
+        let ghz = progress_fraction(Some(4.37), 6).unwrap();
+        assert!((ghz - 4.37 / 6.0).abs() < 0.0001);
+    }
+
+    #[test]
+    fn low_percentage_bar_shows_distinct_filled_and_track_colors() {
+        use ab_glyph::FontVec;
+        let bytes = std::fs::read(r"C:\Windows\Fonts\msyhbd.ttc").unwrap();
+        let font = FontArc::new(FontVec::try_from_vec_and_index(bytes, 0).unwrap());
+        let t = sample_telemetry(); // RAM 17% -> fill must be only 17% of the track, not 100%.
+        let background = pack_rgb565(8, 13, 28);
+        let mut pixels = vec![background; (WIDTH * HEIGHT) as usize];
+        let w = LayoutWidget {
+            id: "bar-test".into(),
+            metric: Metric::RamUsage,
+            style: WidgetStyle::Bar,
+            x: 40,
+            y: 40,
+            width: 400,
+            height: 88,
+            size: 34,
+            fill: [203, 165, 255],
+            caption: String::new(),
+            show_label: false,
+            limit: 100,
+            ..Default::default()
+        };
+        let value = metric_value(Metric::RamUsage, &t);
+        let clip = (40, 40, 440, 128);
+        draw_bar_style(
+            &mut pixels,
+            &font,
+            &w,
+            &value,
+            "",
+            clip,
+            [230, 240, 255, 255],
+            [230, 240, 255, 180],
+            [203, 165, 255, 255],
+        );
+        let px = |x: usize, y: usize| pixels[y * WIDTH as usize + x];
+        let lum = |p: u16| ((p >> 11) & 31) as u32 * 2 + ((p >> 5) & 63) as u32 + (p & 31) as u32;
+        let near_start = px(60, 110);
+        let far_end = px(300, 110);
+        assert_ne!(near_start, background, "value fill should be drawn near the track start");
+        assert_ne!(far_end, background, "dim track should still be visible after 17%");
+        assert_ne!(near_start, far_end, "filled part and unfilled track must have different colors");
+        assert!(lum(near_start) > lum(far_end) + 15, "value fill must be brighter than the track");
+        // Rounded track ends leave the area before the track and well past it untouched.
+        assert_eq!(px(20, 110), background);
+        assert_eq!(px(470, 110), background);
     }
 
     #[test]

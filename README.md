@@ -21,9 +21,9 @@
 | 整帧长度 | `460816` 字节 = 8 字节帧头 + `480×480×2` 字节 UYVY + 8 字节帧尾 |
 | 面板物料码 | `MCVKA05`（由官方驱动日志识别；设备序列号已省略） |
 
-### 下载 v0.3.1
+### 下载 v0.3.2
 
-Windows x64 便携包与独立可执行文件发布在 [GitHub Releases](https://github.com/Crystalre/vk-cool-lite/releases/latest)。v0.3.1 起直接双击 exe 会自动请求管理员权限，也可继续使用 `run-vk-cool-admin.cmd`；详细说明与已知限制见 [v0.3.1 发布说明](docs/release-v0.3.1.md)。
+Windows x64 便携包与独立可执行文件发布在 [GitHub Releases](https://github.com/Crystalre/vk-cool-lite/releases/latest)。直接双击 exe 会自动请求管理员权限，也可继续使用 `run-vk-cool-admin.cmd`；详细说明与已知限制见 [v0.3.2 发布说明](docs/release-v0.3.2.md)。
 
 ### 适配实现要点
 
