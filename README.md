@@ -21,9 +21,9 @@
 | 整帧长度 | `460816` 字节 = 8 字节帧头 + `480×480×2` 字节 UYVY + 8 字节帧尾 |
 | 面板物料码 | `MCVKA05`（由官方驱动日志识别；设备序列号已省略） |
 
-### 下载 v0.3.2
+### 下载 v0.4.0
 
-Windows x64 便携包与独立可执行文件发布在 [GitHub Releases](https://github.com/Crystalre/vk-cool-lite/releases/latest)。直接双击 exe 会自动请求管理员权限，也可继续使用 `run-vk-cool-admin.cmd`；详细说明与已知限制见 [v0.3.2 发布说明](docs/release-v0.3.2.md)。
+Windows x64 便携包与独立可执行文件发布在 [GitHub Releases](https://github.com/Crystalre/vk-cool-lite/releases/latest)。直接双击 exe 会自动请求管理员权限，也可继续使用 `run-vk-cool-admin.cmd`；详细说明与已知限制见 [v0.4.0 发布说明](docs/release-v0.4.0.md)。
 
 ### 适配实现要点
 
@@ -33,15 +33,15 @@ Windows x64 便携包与独立可执行文件发布在 [GitHub Releases](https:/
   - `src/win.rs`：HID 通过 `hid.dll` / `setupapi.dll` 枚举打开；像素通道动态加载系统 `libusb0.dll` 的 `libusb0.sys` 后端。**全程不调用 `usb_reset`**（MS9132 复位会固件挂死）。
   - `src/bin/msdiag.rs`：独立硬件诊断程序，可推送四色象限 + 移动黄条的 480×480 测试卡。
 - 应用侧 `src-tauri/src/usb_display.rs` 改为调用 `ms9132_driver::Ms9132Display`；合成器继续输出逻辑 RGB565，不再做原 WinUSB 专用的 R/B 交换（旧配置字段保留反序列化兼容，但界面已移除无效开关）。
-- CPU 监控沿用上游 PawnIO（AMD Zen 1~5）；GPU 监控沿用上游 AMD ADL2 PMLog / NVIDIA NVML，二者与屏幕协议无关。
+- CPU 监控沿用上游 PawnIO（AMD Zen 1~5）；GPU 监控沿用上游 AMD ADL2 PMLog / NVIDIA NVML，二者与屏幕协议无关。v0.4.0 起，GPU 热点 / 显存 / 风扇通过 AMD ADL2 PMLog 传感器 `27 / 9 / 14` 读取，CPU 风扇通过 PawnIO `LpcIO` 只读访问主板 Nuvoton NCT6799D。
 
 ### 自由布局模式（Free Layout）
 
 界面顶部新增「经典表盘 / 自由布局」切换。经典模式保持原有 6 套表盘与固定 HUD；自由布局把 480×480 屏幕变成可自由编排的画布，设计参考 [aie1123/vk-cool-lite](https://github.com/aie1123/vk-cool-lite) 的方屏工作台思路（MIT），后端渲染器与编辑器为本项目独立实现，并直接复用现有 MS9132 推帧链路，不包含其 VK03 驱动或 VDS 组件。
 
-- **后端渲染** `src-tauri/src/free_layout.rs`：控件支持 `text`（文字）、`bar`（进度条）、`gauge`（环形仪表）三种样式；指标包括 CPU 占用/温度/功耗/频率、GPU 占用/温度/功耗/频率、内存占用、含秒时钟、时:分时钟、日期、自定义文本。文字使用微软雅黑粗体以正确显示中文，经典表盘仍用原 Segoe UI 字体。
+- **后端渲染** `src-tauri/src/free_layout.rs`：控件支持 `text`（文字）、`bar`（进度条）、`gauge`（环形仪表）三种样式；指标包括 CPU 占用/温度/功耗/频率/风扇、GPU 占用/温度/功耗/频率/热点/显存/风扇、内存占用、含秒时钟、时:分时钟、日期、自定义文本。文字使用微软雅黑粗体以正确显示中文，经典表盘仍用原 Segoe UI 字体。
 - **背景**：内置午夜深蓝、极光、深海、暖霞、冰川白、石墨灰 6 套渐变；也可在自由布局中直接选择 PNG/JPEG/WebP/BMP/GIF/视频作为背景并叠加实时控件（视频仍依赖 ffmpeg）。
-- **编辑器** `src/free-layout.js`：在实时预览上拖动控件移动、拖动右下角手柄缩放（4px 网格吸附，按住 Alt 临时关闭）；支持添加、复制、删除、上移/下移图层、恢复默认、撤销/重做（Ctrl+Z / Ctrl+Y）、方向键 1px / Shift+方向键 10px 微调。
+- **编辑器** `src/free-layout.js`：在实时预览上拖动控件移动、拖动右下角手柄缩放（4px 网格吸附，按住 Alt 临时关闭）；支持添加、复制、删除、上移/下移图层、恢复默认、撤销/重做（Ctrl+Z / Ctrl+Y）、方向键 1px / Shift+方向键 10px 微调；按住 **Shift** 点击预览或图层标签可多选，并整体移动、批量复制 / 删除 / 调层。
 - **属性面板**：可修改指标、样式、标题/自定义文本、是否显示标题、X/Y/宽/高、字号、满量程、底板不透明度、文字颜色、进度/仪表颜色。
 - **实时与持久化**：背景与控件在后端以 RGB565 合成后经 MS9132 推送；编辑预览直接读取后端合成帧（480×480 RGBA），因此预览与实屏一致。`layout_mode` 与 `free_layout` 保存在 `%LOCALAPPDATA%\VK-Cool-Lite\config.json`，加载和提交时会裁剪非法尺寸/坐标/数量并保留旧配置兼容。
 
@@ -51,8 +51,9 @@ Windows x64 便携包与独立可执行文件发布在 [GitHub Releases](https:/
 - 真机 `msdiag`：`CONNECTED (HID init command warnings: 0)`，连续推送 150 帧全部成功（稳定约 12 ms/帧，实测 20 fps 推流约 7.5 秒）。
 - 肉眼验收：左上红、右上绿、左下蓝、右下白四色象限方向与颜色均正确，黄色竖条从左向右正常移动，中央黑色十字位置正确。
 - 完整应用以管理员身份启动验证通过：窗口显示 `VK V36 AMG · MS USB Display 已连接`、`480×480` 与 `已同步`；界面预览为冰川指针时钟；实测遥测读数包含 CPU 温度 59°C / 占用 10% / 功耗 62W / 频率 4.37GHz、GPU 温度 25°C / 占用 1% / 功耗 97W、内存 17%；冷头实屏显示冰川主题表盘。
-- 自由布局 Rust 单元测试 5 项通过：默认四控件布局、越界参数裁剪、指标格式化、snake_case JSON 往返/缺省字段兼容、渐变背景与控件真实绘制（并断言中文字体含「占」「°」字形）。
+- Rust release 库测试 11 项通过：自由布局 7 项（默认布局、参数裁剪、指标格式化、满量程归一化、JSON 往返、低百分比进度条与真实绘制）、AMD PMLog 传感器单位/范围 2 项、NCT6799D 风扇计数换算与模块完整性 2 项。
 - 自由布局真机/界面验收：经典模式切换自由布局成功；默认午夜深蓝背景上显示含秒时钟、CPU/GPU 环形仪表、内存进度条；实测拖动紫色内存条从 y=361 到 y=332，并在默认下拉指标「CPU 温度」点击添加后拖到 (208,396)，`config.json` 实时落盘为 5 个控件且预览/冷头实屏同步更新；点击「恢复默认」后恢复为默认 4 个控件并持久化。界面截图为 `docs/free-layout.png`。
+- v0.4.0 真机验证：GPU 核心 29°C、热点 35–36°C、显存 56–58°C、GPU 风扇 896–899 RPM、CPU 风扇 931–934 RPM；经典 HUD 合并胶囊、右侧栏完整显示、自由布局 Shift 多选（27 项前端交互断言）均通过。
 
 ### 使用注意
 
@@ -65,7 +66,7 @@ Windows x64 便携包与独立可执行文件发布在 [GitHub Releases](https:/
 > 以下为上游原始说明，其中关于 B360-LCD / WinUSB / `374A:A005` 的描述仅适用于原版代码；本构建的实际协议以上方适配说明为准。
 
 > [!IMPORTANT]
-> **仅提供源码，不发布预编译 Release**：本仓库仅开源全部源代码，不提供预编译二进制安装包，请拉取源码后按下方说明在本地自行编译。
+> 以下为上游原始说明：**上游仅提供源码，不发布预编译 Release**。本 Fork 已发布 Windows 预编译版本，请使用上方「下载 v0.4.0」中的 GitHub Releases 资产。
 
 ---
 
@@ -123,10 +124,12 @@ Windows x64 便携包与独立可执行文件发布在 [GitHub Releases](https:/
 
 * **物理级 0% GPU 占用**：选择视频时通过 `FFmpeg` 一次性预解码为屏幕原生 `480×480 BGR565/RGB565` 裸帧缓存在内存，后台循环推屏零视频解码、零图形上下文；前台预览框同样直接复用内存帧（零 `<video>` 硬解），窗口失焦或最小化瞬间自动停帧。
 * **关窗即销毁前端进程 & 可靠前台唤醒**：关闭窗口彻底销毁全部 `WebView2` 进程，仅留单个原生 Rust 后台线程与托盘图标；后台状态下点击托盘图标、桌面快捷方式或再次启动 `.exe` 会毫秒级唤醒并将窗口拉回最前台。
-* **原生直读 10 项硬件监控（零第三方常驻软件）**：
+* **原生直读 14 项硬件监控（零第三方常驻软件）**：
   - `CPU 温度 (°C)` / `CPU 功耗 (W)`（AMD PawnIO SMN + RAPL MSR）
   - `CPU 占用 (%)` / `CPU 频率 (GHz)`（Windows 原生 `GetSystemTimes` + `CallNtPowerInformation` + PDH）
+  - `CPU 风扇转速 (RPM)`（主板 Nuvoton NCT6799D / PawnIO LpcIO 只读）
   - `GPU 温度 (°C)` / `GPU 功耗 (W)` / `GPU 频率 (MHz)`（NVIDIA `NVML` & AMD `ADL2` 原生直读）
+  - `GPU 热点温度 (°C)` / `GPU 显存温度 (°C)` / `GPU 风扇转速 (RPM)`（AMD ADL2 PMLog）
   - `GPU 占用 (%)`（Windows PDH `GPU Engine` 聚合，与任务管理器完全同口径）
   - `内存占用 (%)`（Windows 原生 `GlobalMemoryStatusEx`）
   - `时钟与日期`
@@ -171,7 +174,8 @@ vk-cool-lite/
 ├── uninstall.ps1               # 一键停用自启与彻底卸载脚本
 └── src-tauri/src/
     ├── usb_display.rs          # WinUSB / MSDisplay v2 协议直推与容错重连（改型号入口）
-    ├── compositor.rs           # RGB565 零分配渲染、6 套带秒针表盘、自适应双行 HUD
+    ├── compositor.rs           # RGB565 零分配渲染、6 套带秒针表盘、自适应多行 HUD
+    ├── board_fans.rs           # PawnIO LpcIO 只读访问 NCT6799D CPU 风扇计数
     ├── pawnio.rs               # PawnIO 驱动通信 & AMD SMN 温度 / RAPL 功耗直读
     ├── telemetry.rs            # Windows PDH CPU 频率与 GPU 占用、NVML/ADL2、单实例唤醒置顶
     ├── telemetry/amd.rs        # AMD 显卡 ADL2 PMLog 只读监控模块

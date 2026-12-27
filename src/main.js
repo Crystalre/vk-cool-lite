@@ -21,6 +21,10 @@ const state = {
   show_gpu_usage: false,
   show_gpu_power: false,
   show_gpu_freq: false,
+  show_gpu_hotspot: true,
+  show_gpu_vram_temp: true,
+  show_gpu_fan: true,
+  show_cpu_fan: true,
   show_ram_usage: false,
   show_clock: true,
 };
@@ -32,9 +36,13 @@ let lastTelemetry = {
   cpu_freq_ghz: null,
   cpu_temp_note: null,
   gpu_temp: null,
+  gpu_vram_temp: null,
   gpu_usage: null,
   gpu_power_w: null,
   gpu_freq_mhz: null,
+  gpu_hotspot_temp: null,
+  gpu_fan_rpm: null,
+  cpu_fan_rpm: null,
   ram_usage: 0,
   clock: '--:--',
   clock_sec: '--:--:--',
@@ -65,9 +73,13 @@ const hudLayer = document.getElementById('hud-layer');
 const hudCpu = document.getElementById('hud-cpu');
 const hudCpuL1 = document.getElementById('hud-cpu-l1');
 const hudCpuL2 = document.getElementById('hud-cpu-l2');
+const hudCpuL3 = document.getElementById('hud-cpu-l3');
+const hudCpuL4 = document.getElementById('hud-cpu-l4');
 const hudGpu = document.getElementById('hud-gpu');
 const hudGpuL1 = document.getElementById('hud-gpu-l1');
 const hudGpuL2 = document.getElementById('hud-gpu-l2');
+const hudGpuL3 = document.getElementById('hud-gpu-l3');
+const hudGpuL4 = document.getElementById('hud-gpu-l4');
 const hudCenter = document.getElementById('hud-center');
 const hudCenterClock = document.getElementById('hud-center-clock');
 const hudCenterDate = document.getElementById('hud-center-date');
@@ -86,7 +98,6 @@ const fileLabel = document.getElementById('file-label');
 const adminBtn = document.getElementById('admin-btn');
 const classicControls = document.getElementById('classic-controls');
 const freeLayoutPanel = document.getElementById('free-layout-panel');
-const modeHint = document.getElementById('mode-hint');
 const modeButtons = document.querySelectorAll('#layout-mode-seg .seg-btn');
 let freeEditor = null;
 
@@ -99,6 +110,10 @@ const valGpuTemp = document.getElementById('val-gpu-temp');
 const valGpuUsage = document.getElementById('val-gpu-usage');
 const valGpuPower = document.getElementById('val-gpu-power');
 const valGpuFreq = document.getElementById('val-gpu-freq');
+const valGpuHotspot = document.getElementById('val-gpu-hotspot');
+const valGpuVram = document.getElementById('val-gpu-vram');
+const valGpuFan = document.getElementById('val-gpu-fan');
+const valCpuFan = document.getElementById('val-cpu-fan');
 const valRamUsage = document.getElementById('val-ram-usage');
 
 const swClock = document.getElementById('sw-clock');
@@ -110,6 +125,10 @@ const swGpuTemp = document.getElementById('sw-gpu-temp');
 const swGpuUsage = document.getElementById('sw-gpu-usage');
 const swGpuPower = document.getElementById('sw-gpu-power');
 const swGpuFreq = document.getElementById('sw-gpu-freq');
+const swGpuHotspot = document.getElementById('sw-gpu-hotspot');
+const swGpuVram = document.getElementById('sw-gpu-vram');
+const swGpuFan = document.getElementById('sw-gpu-fan');
+const swCpuFan = document.getElementById('sw-cpu-fan');
 const swRamUsage = document.getElementById('sw-ram-usage');
 
 function detectKindByExt(path) {
@@ -529,6 +548,24 @@ function setLiveVal(el, text, ok) {
   el.className = ok ? 'live-val' : 'live-val muted';
 }
 
+function setHudLines(pill, spans, lines) {
+  if (!lines.length) {
+    pill.style.display = 'none';
+    spans.forEach((span) => { span.style.display = 'none'; });
+    return;
+  }
+  pill.style.display = 'flex';
+  spans.forEach((span, index) => {
+    const text = lines[index];
+    if (text != null) {
+      span.textContent = text;
+      span.style.display = 'block';
+    } else {
+      span.style.display = 'none';
+    }
+  });
+}
+
 function renderTelemetry(t) {
   lastTelemetry = t;
   valClock.textContent = t.clock || '--:--';
@@ -561,6 +598,10 @@ function renderTelemetry(t) {
   setLiveVal(valGpuUsage, t.gpu_usage != null ? `${t.gpu_usage}%` : '--%', t.gpu_usage != null);
   setLiveVal(valGpuPower, t.gpu_power_w != null ? `${t.gpu_power_w}W` : '--W', t.gpu_power_w != null);
   setLiveVal(valGpuFreq, t.gpu_freq_mhz != null ? `${t.gpu_freq_mhz}M` : '--M', t.gpu_freq_mhz != null);
+  setLiveVal(valGpuHotspot, t.gpu_hotspot_temp != null ? `${t.gpu_hotspot_temp}°C` : '--°C', t.gpu_hotspot_temp != null);
+  setLiveVal(valGpuVram, t.gpu_vram_temp != null ? `${t.gpu_vram_temp}°C` : '--°C', t.gpu_vram_temp != null);
+  setLiveVal(valGpuFan, t.gpu_fan_rpm != null ? `${t.gpu_fan_rpm} RPM` : '-- RPM', t.gpu_fan_rpm != null);
+  setLiveVal(valCpuFan, t.cpu_fan_rpm != null ? `${t.cpu_fan_rpm} RPM` : '-- RPM', t.cpu_fan_rpm != null);
 
   if (state.layout_mode === 'free') {
     // The backend has already composed the widgets with these readings; keep the classic
@@ -580,19 +621,20 @@ function renderTelemetry(t) {
   const cpuL2 = [];
   if (state.show_cpu_power) cpuL2.push(t.cpu_power_w != null ? `${t.cpu_power_w}W` : '--W');
   if (state.show_cpu_freq) cpuL2.push(t.cpu_freq_ghz != null ? `${t.cpu_freq_ghz.toFixed(2)}G` : '--G');
-
-  if (cpuL1.length && cpuL2.length) {
-    hudCpu.style.display = 'flex';
-    hudCpuL1.textContent = `CPU ${cpuL1.join(' · ')}`;
-    hudCpuL2.textContent = cpuL2.join(' · ');
-    hudCpuL2.style.display = 'block';
-  } else if (cpuL1.length || cpuL2.length) {
-    hudCpu.style.display = 'flex';
-    hudCpuL1.textContent = `CPU ${(cpuL1.length ? cpuL1 : cpuL2).join(' · ')}`;
-    hudCpuL2.style.display = 'none';
-  } else {
-    hudCpu.style.display = 'none';
+  const cpuAux = [];
+  if (state.show_cpu_fan) cpuAux.push(`风扇 ${t.cpu_fan_rpm != null ? `${t.cpu_fan_rpm} RPM` : '-- RPM'}`);
+  const cpuLines = [];
+  if (cpuL1.length) {
+    cpuLines.push(`CPU ${cpuL1.join(' · ')}`);
+    if (cpuL2.length) cpuLines.push(cpuL2.join(' · '));
+    cpuLines.push(...cpuAux);
+  } else if (cpuL2.length) {
+    cpuLines.push(`CPU ${cpuL2.join(' · ')}`);
+    cpuLines.push(...cpuAux);
+  } else if (cpuAux.length) {
+    cpuLines.push(`CPU ${cpuAux.join(' · ')}`);
   }
+  setHudLines(hudCpu, [hudCpuL1, hudCpuL2, hudCpuL3, hudCpuL4], cpuLines);
 
   const gpuL1 = [];
   if (state.show_gpu_temp) gpuL1.push(t.gpu_temp != null ? `${t.gpu_temp}°C` : '--°C');
@@ -600,19 +642,25 @@ function renderTelemetry(t) {
   const gpuL2 = [];
   if (state.show_gpu_power) gpuL2.push(t.gpu_power_w != null ? `${t.gpu_power_w}W` : '--W');
   if (state.show_gpu_freq) gpuL2.push(t.gpu_freq_mhz != null ? `${t.gpu_freq_mhz}M` : '--M');
-
-  if (gpuL1.length && gpuL2.length) {
-    hudGpu.style.display = 'flex';
-    hudGpuL1.textContent = `GPU ${gpuL1.join(' · ')}`;
-    hudGpuL2.textContent = gpuL2.join(' · ');
-    hudGpuL2.style.display = 'block';
-  } else if (gpuL1.length || gpuL2.length) {
-    hudGpu.style.display = 'flex';
-    hudGpuL1.textContent = `GPU ${(gpuL1.length ? gpuL1 : gpuL2).join(' · ')}`;
-    hudGpuL2.style.display = 'none';
-  } else {
-    hudGpu.style.display = 'none';
+  const gpuAux = [];
+  const gpuTemps = [];
+  if (state.show_gpu_hotspot) gpuTemps.push(`热点 ${t.gpu_hotspot_temp != null ? `${t.gpu_hotspot_temp}°C` : '--°C'}`);
+  if (state.show_gpu_vram_temp) gpuTemps.push(`显存 ${t.gpu_vram_temp != null ? `${t.gpu_vram_temp}°C` : '--°C'}`);
+  if (gpuTemps.length) gpuAux.push(gpuTemps.join(' · '));
+  if (state.show_gpu_fan) gpuAux.push(`风扇 ${t.gpu_fan_rpm != null ? `${t.gpu_fan_rpm} RPM` : '-- RPM'}`);
+  const gpuLines = [];
+  if (gpuL1.length) {
+    gpuLines.push(`GPU ${gpuL1.join(' · ')}`);
+    if (gpuL2.length) gpuLines.push(gpuL2.join(' · '));
+    gpuLines.push(...gpuAux);
+  } else if (gpuL2.length) {
+    gpuLines.push(`GPU ${gpuL2.join(' · ')}`);
+    gpuLines.push(...gpuAux);
+  } else if (gpuAux.length) {
+    gpuLines.push('GPU');
+    gpuLines.push(...gpuAux);
   }
+  setHudLines(hudGpu, [hudGpuL1, hudGpuL2, hudGpuL3, hudGpuL4], gpuLines);
 
   const showBottomClock = state.show_clock && state.media_kind !== 'builtin';
   const showBottomRam = Boolean(state.show_ram_usage);
@@ -667,14 +715,15 @@ function syncUi() {
   swGpuUsage.checked = state.show_gpu_usage;
   swGpuPower.checked = Boolean(state.show_gpu_power);
   swGpuFreq.checked = Boolean(state.show_gpu_freq);
+  swGpuHotspot.checked = state.show_gpu_hotspot !== false;
+  swGpuVram.checked = state.show_gpu_vram_temp !== false;
+  swGpuFan.checked = state.show_gpu_fan !== false;
+  swCpuFan.checked = state.show_cpu_fan !== false;
   swRamUsage.checked = Boolean(state.show_ram_usage);
   const freeMode = state.layout_mode === 'free';
   classicControls.hidden = freeMode;
   freeLayoutPanel.hidden = !freeMode;
   modeButtons.forEach((btn) => btn.classList.toggle('active', btn.dataset.mode === state.layout_mode));
-  modeHint.textContent = freeMode
-    ? '自由布局：在左侧预览拖动控件 · 右下角手柄缩放 · 自动吸附 4px（按住 Alt 关闭）'
-    : '经典表盘：6 套内置主题与固定 HUD；切换到自由布局可任意拖放控件。';
 
   document.querySelectorAll('#fps-seg .seg-btn').forEach((btn) => {
     btn.classList.toggle('active', Number(btn.dataset.fps) === state.fps);
@@ -820,6 +869,10 @@ pushToggle.addEventListener('change', () => {
   [swGpuUsage, 'show_gpu_usage'],
   [swGpuPower, 'show_gpu_power'],
   [swGpuFreq, 'show_gpu_freq'],
+  [swGpuHotspot, 'show_gpu_hotspot'],
+  [swGpuVram, 'show_gpu_vram_temp'],
+  [swGpuFan, 'show_gpu_fan'],
+  [swCpuFan, 'show_cpu_fan'],
   [swRamUsage, 'show_ram_usage'],
 ].forEach(([el, key]) => {
   el.addEventListener('change', () => {

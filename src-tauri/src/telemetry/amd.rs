@@ -56,6 +56,11 @@ impl PmLog {
         GpuSample {
             freq_mhz: read(1, 0, 10000),
             temp: read(8, 1, 150),
+            // PMLOG_TEMPERATURE_MEM is the GPU memory (VRAM) temperature in °C.
+            vram_temp: read(9, 1, 150),
+            // GPU hotspot / junction temperature and physical fan RPM on RDNA3 PMLog.
+            hotspot_temp: read(27, 1, 150),
+            fan_rpm: read(14, 0, 10000),
             usage: read(19, 0, 100),
             // Total board power (sensor 73) is reported in watts.
             power_w: read(73, 0, 3000),
@@ -221,7 +226,7 @@ mod tests {
     #[test]
     fn sensor_units_and_bounds() {
         let mut log = PmLog::new();
-        for (id, value) in [(1, 1200), (8, 42), (19, 0), (73, 125)] {
+        for (id, value) in [(1, 1200), (8, 42), (9, 56), (14, 900), (19, 0), (27, 50), (73, 125)] {
             log.sensors[id] = Sensor {
                 supported: 1,
                 value,
@@ -229,10 +234,17 @@ mod tests {
         }
         let s = log.sample();
         assert_eq!((s.temp, s.freq_mhz, s.usage, s.power_w), (Some(42), Some(1200), Some(0), Some(125)));
+        assert_eq!((s.hotspot_temp, s.fan_rpm), (Some(50), Some(900)));
+        assert_eq!(s.vram_temp, Some(56));
         log.sensors[19].value = 101;
         log.sensors[8].value = -1;
+        log.sensors[14].value = -1;
+        log.sensors[27].value = 151;
+        log.sensors[9].value = 151;
         let s2 = log.sample();
         assert_eq!((s2.temp, s2.usage), (None, None));
+        assert_eq!((s2.hotspot_temp, s2.fan_rpm), (None, None));
+        assert_eq!(s2.vram_temp, None);
     }
 
     #[test]

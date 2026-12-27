@@ -39,6 +39,10 @@ pub enum Metric {
     GpuTemp,
     GpuPower,
     GpuFreq,
+    GpuHotspot,
+    GpuVramTemp,
+    GpuFanRpm,
+    CpuFanRpm,
     RamUsage,
     #[default]
     Clock,
@@ -58,6 +62,10 @@ impl Metric {
             Self::GpuTemp => "GPU 温度",
             Self::GpuPower => "GPU 功耗",
             Self::GpuFreq => "GPU 频率",
+            Self::GpuHotspot => "GPU 热点温度",
+            Self::GpuVramTemp => "显存温度",
+            Self::GpuFanRpm => "GPU 风扇转速",
+            Self::CpuFanRpm => "CPU 风扇转速",
             Self::RamUsage => "内存占用",
             Self::Clock | Self::ClockShort => "时间",
             Self::Date => "日期",
@@ -249,9 +257,19 @@ fn metric_value(metric: Metric, t: &TelemetrySnapshot) -> MetricValue {
         ),
         Metric::GpuTemp => (temp(t.gpu_temp), t.gpu_temp.map(|v| v as f32)),
         Metric::GpuPower => (power(t.gpu_power_w), t.gpu_power_w.map(|v| v as f32)),
+        Metric::GpuHotspot => (temp(t.gpu_hotspot_temp), t.gpu_hotspot_temp.map(|v| v as f32)),
+        Metric::GpuVramTemp => (temp(t.gpu_vram_temp), t.gpu_vram_temp.map(|v| v as f32)),
         Metric::GpuFreq => (
             t.gpu_freq_mhz.map(|v| format!("{v} MHz")).unwrap_or_else(|| "-- MHz".into()),
             t.gpu_freq_mhz.map(|v| v as f32),
+        ),
+        Metric::GpuFanRpm => (
+            t.gpu_fan_rpm.map(|v| format!("{v} RPM")).unwrap_or_else(|| "-- RPM".into()),
+            t.gpu_fan_rpm.map(|v| v as f32),
+        ),
+        Metric::CpuFanRpm => (
+            t.cpu_fan_rpm.map(|v| format!("{v} RPM")).unwrap_or_else(|| "-- RPM".into()),
+            t.cpu_fan_rpm.map(|v| v as f32),
         ),
         Metric::RamUsage => (format!("{}%", t.ram_usage), Some(t.ram_usage as f32)),
         Metric::Clock => (t.clock_sec.clone(), None),
@@ -622,9 +640,13 @@ mod tests {
             cpu_temp_note: None,
             cpu_temp_action: None,
             gpu_temp: Some(25),
+            gpu_hotspot_temp: Some(34),
+            gpu_vram_temp: Some(56),
             gpu_usage: Some(1),
             gpu_power_w: Some(97),
             gpu_freq_mhz: Some(234),
+            gpu_fan_rpm: Some(895),
+            cpu_fan_rpm: Some(1500),
             ram_usage: 17,
             clock: "15:06".into(),
             clock_sec: "15:06:35".into(),
@@ -691,6 +713,10 @@ mod tests {
         assert_eq!(metric_value(Metric::CpuPower, &t).text, "62W");
         assert_eq!(metric_value(Metric::CpuFreq, &t).text, "4.37 GHz");
         assert_eq!(metric_value(Metric::GpuFreq, &t).text, "234 MHz");
+        assert_eq!(metric_value(Metric::GpuHotspot, &t).text, "34°C");
+        assert_eq!(metric_value(Metric::GpuVramTemp, &t).text, "56°C");
+        assert_eq!(metric_value(Metric::GpuFanRpm, &t).text, "895 RPM");
+        assert_eq!(metric_value(Metric::CpuFanRpm, &t).text, "1500 RPM");
         assert_eq!(metric_value(Metric::RamUsage, &t).text, "17%");
         assert_eq!(metric_value(Metric::Clock, &t).text, "15:06:35");
         assert_eq!(metric_value(Metric::Date, &t).text, "12/27 SUN");

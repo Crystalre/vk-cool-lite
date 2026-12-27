@@ -15,6 +15,10 @@ export const METRIC_DEFS = {
   gpu_temp: { label: 'GPU 温度', caption: 'GPU 温度', fill: [122, 178, 255], limit: 100 },
   gpu_power: { label: 'GPU 功耗', caption: 'GPU 功耗', fill: [122, 178, 255], limit: 350 },
   gpu_freq: { label: 'GPU 频率', caption: 'GPU 频率', fill: [122, 178, 255], limit: 3000 },
+  gpu_hotspot: { label: 'GPU 热点温度', caption: 'GPU 热点温度', fill: [251, 146, 60], limit: 110 },
+  gpu_vram_temp: { label: '显存温度', caption: '显存温度', fill: [250, 204, 21], limit: 110 },
+  gpu_fan_rpm: { label: 'GPU 风扇转速', caption: 'GPU 风扇转速', fill: [244, 114, 182], limit: 4000 },
+  cpu_fan_rpm: { label: 'CPU 风扇转速', caption: 'CPU 风扇转速', fill: [45, 212, 191], limit: 3000 },
   ram_usage: { label: '内存占用', caption: '内存占用', fill: [203, 165, 255], limit: 100 },
   clock: { label: '时钟（含秒）', caption: '', fill: [230, 240, 255], limit: 100 },
   clock_short: { label: '时钟（时:分）', caption: '', fill: [230, 240, 255], limit: 100 },
@@ -83,6 +87,7 @@ export function createFreeLayoutEditor({ state, scheduleApply, syncUi, pickMedia
   const el = {
     overlay: $('layout-overlay'),
     layers: $('fl-layers'),
+    multiNote: $('fl-multi-note'),
     props: $('fl-props'),
     addMetric: $('fl-add-metric'),
     propMetric: $('fl-prop-metric'),
@@ -119,6 +124,7 @@ export function createFreeLayoutEditor({ state, scheduleApply, syncUi, pickMedia
   }
 
   let selectedId = null;
+  let selectedIds = new Set();
   let history = [];
   let future = [];
   let drag = null;
@@ -126,10 +132,35 @@ export function createFreeLayoutEditor({ state, scheduleApply, syncUi, pickMedia
 
   const widgets = () => state.free_layout?.widgets || [];
   const selected = () => widgets().find((w) => w.id === selectedId) || null;
+  const selectedWidgets = () => widgets().filter((w) => selectedIds.has(w.id));
   const snapshot = () => JSON.stringify(state.free_layout);
 
   function ensureSelection() {
-    if (!selected()) selectedId = widgets()[widgets().length - 1]?.id || null;
+    const existing = new Set(widgets().map((w) => w.id));
+    for (const id of [...selectedIds]) {
+      if (!existing.has(id)) selectedIds.delete(id);
+    }
+    if (selectedId && !existing.has(selectedId)) selectedId = null;
+    if (selectedId && !selectedIds.has(selectedId)) selectedIds.add(selectedId);
+    if (selectedIds.size === 0) {
+      const fallback = widgets()[widgets().length - 1]?.id || null;
+      if (fallback) selectedIds.add(fallback);
+      selectedId = fallback;
+    } else if (!selectedId) {
+      selectedId = [...selectedIds][selectedIds.size - 1];
+    }
+  }
+
+  function selectionBounds(list) {
+    return list.reduce(
+      (bounds, w) => ({
+        minX: Math.min(bounds.minX, w.x),
+        minY: Math.min(bounds.minY, w.y),
+        maxX: Math.max(bounds.maxX, w.x + w.width),
+        maxY: Math.max(bounds.maxY, w.y + w.height),
+      }),
+      { minX: CANVAS, minY: CANVAS, maxX: 0, maxY: 0 }
+    );
   }
 
   function remember(before) {
@@ -160,15 +191,15 @@ export function createFreeLayoutEditor({ state, scheduleApply, syncUi, pickMedia
     widgets().forEach((w, index) => {
       const chip = document.createElement('button');
       chip.type = 'button';
-      chip.className = 'fl-chip' + (w.id === selectedId ? ' active' : '');
-      chip.title = `第 ${index + 1} 层：${metricLabel(w)}`;
+      chip.className = 'fl-chip' + (selectedIds.has(w.id) ? ' active' : '');
+      chip.title = `第 ${index + 1} 层：${metricLabel(w)}（按住 Shift 点击可多选）`;
       const dot = document.createElement('span');
       dot.className = 'fl-dot';
       dot.style.background = rgbToHex(w.fill);
       const text = document.createElement('span');
       text.textContent = metricLabel(w);
       chip.append(dot, text);
-      chip.addEventListener('click', () => select(w.id));
+      chip.addEventListener('click', (e) => select(w.id, e.shiftKey));
       el.layers.append(chip);
     });
   }
@@ -183,21 +214,26 @@ export function createFreeLayoutEditor({ state, scheduleApply, syncUi, pickMedia
     el.overlay.replaceChildren();
     widgets().forEach((w) => {
       const box = document.createElement('div');
-      box.className = 'fl-box' + (w.id === selectedId ? ' selected' : '');
+      const isSelected = selectedIds.has(w.id);
+      const isPrimary = w.id === selectedId;
+      box.className = 'fl-box' + (isSelected ? ' selected' : '') + (isPrimary ? ' primary' : '');
       box.dataset.id = w.id;
       box.style.left = `${(w.x / CANVAS) * 100}%`;
       box.style.top = `${(w.y / CANVAS) * 100}%`;
       box.style.width = `${(w.width / CANVAS) * 100}%`;
       box.style.height = `${(w.height / CANVAS) * 100}%`;
-      if (w.id === selectedId) {
+      if (isSelected && isPrimary) {
         const tag = document.createElement('span');
         tag.className = 'fl-box-tag';
         tag.textContent = metricLabel(w);
-        const handle = document.createElement('span');
-        handle.className = 'fl-resize';
-        handle.title = '拖动缩放（按住 Alt 可忽略网格吸附）';
-        box.append(tag, handle);
-        handle.addEventListener('pointerdown', (e) => startDrag(e, w.id, 'resize'));
+        box.append(tag);
+        if (selectedIds.size === 1) {
+          const handle = document.createElement('span');
+          handle.className = 'fl-resize';
+          handle.title = '拖动缩放（按住 Alt 可忽略网格吸附）';
+          box.append(handle);
+          handle.addEventListener('pointerdown', (e) => startDrag(e, w.id, 'resize'));
+        }
       }
       box.addEventListener('pointerdown', (e) => startDrag(e, w.id, 'move'));
       el.overlay.append(box);
@@ -205,8 +241,16 @@ export function createFreeLayoutEditor({ state, scheduleApply, syncUi, pickMedia
   }
 
   function renderProps() {
-    const w = selected();
+    const count = selectedIds.size;
+    const multi = count > 1;
+    const w = multi ? null : selected();
+    el.multiNote.hidden = !multi;
+    el.props.hidden = multi;
     el.props.classList.toggle('disabled', !w);
+    if (multi) {
+      el.multiNote.textContent = `已选 ${count} 个控件：拖动或方向键可整体移动，工具栏可批量复制、删除和调整层级；属性编辑请只选中一个控件。`;
+      return;
+    }
     if (!w) return;
     el.propMetric.value = w.metric;
     el.propStyle.value = w.style;
@@ -245,51 +289,99 @@ export function createFreeLayoutEditor({ state, scheduleApply, syncUi, pickMedia
     updateHistoryButtons();
   }
 
-  function select(id) {
-    selectedId = id;
+  function renderSelectionUi() {
     renderLayers();
     renderOverlay();
     renderProps();
   }
 
-  function updateBoxDuringDrag(w) {
-    const box = drag?.box;
-    if (!box) return;
-    box.style.left = `${(w.x / CANVAS) * 100}%`;
-    box.style.top = `${(w.y / CANVAS) * 100}%`;
-    box.style.width = `${(w.width / CANVAS) * 100}%`;
-    box.style.height = `${(w.height / CANVAS) * 100}%`;
-    el.x.value = w.x;
-    el.y.value = w.y;
-    el.width.value = w.width;
-    el.height.value = w.height;
+  function toggleSelection(id) {
+    if (!widgets().some((w) => w.id === id)) return;
+    if (selectedIds.has(id)) {
+      if (selectedIds.size === 1) return;
+      selectedIds.delete(id);
+      if (selectedId === id) selectedId = [...selectedIds][selectedIds.size - 1];
+    } else {
+      selectedIds.add(id);
+      selectedId = id;
+    }
+    looseBefore = null;
+    renderSelectionUi();
+  }
+
+  function select(id, additive = false) {
+    if (!widgets().some((w) => w.id === id)) return;
+    if (additive) {
+      toggleSelection(id);
+      return;
+    }
+    selectedIds = new Set([id]);
+    selectedId = id;
+    looseBefore = null;
+    renderSelectionUi();
+  }
+
+  function updateBoxesDuringDrag() {
+    if (!drag) return;
+    for (const origin of drag.origins) {
+      const box = drag.boxes.get(origin.id);
+      const w = widgets().find((item) => item.id === origin.id);
+      if (!box || !w) continue;
+      box.style.left = `${(w.x / CANVAS) * 100}%`;
+      box.style.top = `${(w.y / CANVAS) * 100}%`;
+      box.style.width = `${(w.width / CANVAS) * 100}%`;
+      box.style.height = `${(w.height / CANVAS) * 100}%`;
+    }
+    const w = selected();
+    if (w) {
+      el.x.value = w.x;
+      el.y.value = w.y;
+      el.width.value = w.width;
+      el.height.value = w.height;
+    }
   }
 
   function startDrag(e, id, mode) {
     if (state.layout_mode !== 'free' || e.button > 0) return;
     e.preventDefault();
     e.stopPropagation();
+    if (mode === 'move' && e.shiftKey) {
+      toggleSelection(id);
+      return;
+    }
     const w = widgets().find((item) => item.id === id);
     if (!w) return;
-    const layerHadFocus = selectedId === id;
-    selectedId = id;
-    if (!layerHadFocus) {
-      looseBefore = null;
+    if (mode === 'move') {
+      if (!selectedIds.has(id)) selectedIds = new Set([id]);
+      selectedId = id;
+    } else {
+      selectedIds = new Set([id]);
+      selectedId = id;
     }
-    renderLayers();
-    renderOverlay();
-    renderProps();
+    looseBefore = null;
+    renderSelectionUi();
     const rect = el.overlay.getBoundingClientRect();
+    const moving = mode === 'move' ? selectedWidgets() : [w];
+    const origins = moving.map((item) => ({
+      id: item.id,
+      x: item.x,
+      y: item.y,
+      width: item.width,
+      height: item.height,
+    }));
     drag = {
       id,
       mode,
       startX: e.clientX,
       startY: e.clientY,
       rect,
-      orig: { x: w.x, y: w.y, width: w.width, height: w.height },
+      origins,
+      bounds: selectionBounds(moving),
       before: snapshot(),
       moved: false,
-      box: el.overlay.querySelector(`.fl-box[data-id="${id}"]`),
+      boxes: new Map(
+        origins.map((origin) => [origin.id, el.overlay.querySelector(`.fl-box[data-id="${origin.id}"]`)])
+      ),
     };
     window.addEventListener('pointermove', onPointerMove);
     window.addEventListener('pointerup', onPointerUp);
@@ -298,23 +390,34 @@ export function createFreeLayoutEditor({ state, scheduleApply, syncUi, pickMedia
 
   function onPointerMove(e) {
     if (!drag) return;
-    const w = widgets().find((item) => item.id === drag.id);
-    if (!w) return;
+    const snap = (v) => (e.altKey ? Math.round(v) : Math.round(v / GRID) * GRID);
     const dx = ((e.clientX - drag.startX) / Math.max(1, drag.rect.width)) * CANVAS;
     const dy = ((e.clientY - drag.startY) / Math.max(1, drag.rect.height)) * CANVAS;
-    const snap = (v) => (e.altKey ? Math.round(v) : Math.round(v / GRID) * GRID);
     if (drag.mode === 'move') {
-      w.x = clamp(snap(drag.orig.x + dx), 0, CANVAS - w.width);
-      w.y = clamp(snap(drag.orig.y + dy), 0, CANVAS - w.height);
+      const primary = drag.origins.find((origin) => origin.id === drag.id) || drag.origins[0];
+      const deltaX = clamp(snap(primary.x + dx) - primary.x, -drag.bounds.minX, CANVAS - drag.bounds.maxX);
+      const deltaY = clamp(snap(primary.y + dy) - primary.y, -drag.bounds.minY, CANVAS - drag.bounds.maxY);
+      let moved = false;
+      for (const origin of drag.origins) {
+        const w = widgets().find((item) => item.id === origin.id);
+        if (!w) continue;
+        w.x = origin.x + deltaX;
+        w.y = origin.y + deltaY;
+        moved = moved || w.x !== origin.x || w.y !== origin.y;
+      }
+      drag.moved = moved;
     } else {
+      const w = widgets().find((item) => item.id === drag.id);
+      const origin = drag.origins[0];
+      if (!w || !origin) return;
       const min = minimums(w);
       const maxW = CANVAS - w.x;
       const maxH = CANVAS - w.y;
-      w.width = clamp(snap(drag.orig.width + dx), min.w, maxW);
-      w.height = clamp(snap(drag.orig.height + dy), min.h, maxH);
+      w.width = clamp(snap(origin.width + dx), min.w, maxW);
+      w.height = clamp(snap(origin.height + dy), min.h, maxH);
+      drag.moved = w.width !== origin.width || w.height !== origin.height;
     }
-    drag.moved = w.x !== drag.orig.x || w.y !== drag.orig.y || w.width !== drag.orig.width || w.height !== drag.orig.height;
-    updateBoxDuringDrag(w);
+    updateBoxesDuringDrag();
   }
 
   function onPointerUp() {
@@ -326,10 +429,13 @@ export function createFreeLayoutEditor({ state, scheduleApply, syncUi, pickMedia
     drag = null;
     const w = widgets().find((item) => item.id === finished.id);
     if (w && finished.moved) {
-      clampWidget(w);
+      for (const origin of finished.origins) {
+        const item = widgets().find((entry) => entry.id === origin.id);
+        if (item) clampWidget(item);
+      }
       remember(finished.before);
       refresh();
-      commit('同步控件位置...');
+      commit(finished.mode === 'move' ? '同步控件位置...' : '同步控件大小...');
     } else {
       renderProps();
     }
@@ -366,6 +472,7 @@ export function createFreeLayoutEditor({ state, scheduleApply, syncUi, pickMedia
       limit: def.limit,
     });
     widgets().push(w);
+    selectedIds = new Set([w.id]);
     selectedId = w.id;
     refresh();
     remember(before);
@@ -373,62 +480,80 @@ export function createFreeLayoutEditor({ state, scheduleApply, syncUi, pickMedia
   }
 
   function duplicateWidget() {
-    const w = selected();
-    if (!w || widgets().length >= MAX_WIDGETS) return;
+    const list = widgets();
+    const capacity = MAX_WIDGETS - list.length;
+    if (!selectedIds.size || capacity <= 0) return;
     const before = snapshot();
-    const copy = clampWidget({
-      ...JSON.parse(JSON.stringify(w)),
-      id: newId(w.metric),
-      caption: w.metric === 'text' ? `${w.caption} 副本` : w.caption,
-      x: w.x + 12,
-      y: w.y + 12,
-    });
-    const index = widgets().findIndex((item) => item.id === w.id);
-    widgets().splice(index + 1, 0, copy);
-    selectedId = copy.id;
+    const next = [];
+    const copiedIds = [];
+    for (const w of list) {
+      next.push(w);
+      if (!selectedIds.has(w.id) || copiedIds.length >= capacity) continue;
+      const copy = clampWidget({
+        ...JSON.parse(JSON.stringify(w)),
+        id: newId(w.metric),
+        caption: w.metric === 'text' ? `${w.caption} 副本` : w.caption,
+        x: w.x + 12,
+        y: w.y + 12,
+      });
+      next.push(copy);
+      copiedIds.push(copy.id);
+    }
+    if (!copiedIds.length) return;
+    state.free_layout.widgets = next;
+    selectedIds = new Set(copiedIds);
+    selectedId = copiedIds[copiedIds.length - 1];
     refresh();
     remember(before);
     commit('复制控件...');
   }
 
   function deleteWidget() {
-    const w = selected();
-    if (!w) return;
+    const list = widgets();
+    if (!selectedIds.size) return;
+    const firstIndex = list.findIndex((w) => selectedIds.has(w.id));
+    if (firstIndex < 0) return;
     const before = snapshot();
-    const index = widgets().findIndex((item) => item.id === w.id);
-    widgets().splice(index, 1);
-    selectedId = widgets()[Math.max(0, index - 1)]?.id || null;
+    const remaining = list.filter((w) => !selectedIds.has(w.id));
+    state.free_layout.widgets = remaining;
+    const next = remaining[Math.min(firstIndex, remaining.length - 1)] || null;
+    selectedIds = next ? new Set([next.id]) : new Set();
+    selectedId = next?.id || null;
     refresh();
     remember(before);
     commit('删除控件...');
   }
 
   function moveLayer(direction) {
-    const w = selected();
-    if (!w) return;
     const list = widgets();
-    const from = list.findIndex((item) => item.id === w.id);
-    const to = from + direction;
-    if (to < 0 || to >= list.length) return;
+    if (!selectedIds.size) return;
     const before = snapshot();
-    [list[from], list[to]] = [list[to], list[from]];
+    let changed = false;
+    if (direction > 0) {
+      for (let i = list.length - 2; i >= 0; i--) {
+        if (selectedIds.has(list[i].id) && !selectedIds.has(list[i + 1].id)) {
+          [list[i], list[i + 1]] = [list[i + 1], list[i]];
+          changed = true;
+        }
+      }
+    } else {
+      for (let i = 1; i < list.length; i++) {
+        if (selectedIds.has(list[i].id) && !selectedIds.has(list[i - 1].id)) {
+          [list[i], list[i - 1]] = [list[i - 1], list[i]];
+          changed = true;
+        }
+      }
+    }
+    if (!changed) return;
     refresh();
     remember(before);
     commit('调整图层顺序...');
   }
 
   function resetLayout() {
-    if (!selected() && widgets().length === 0) {
-      const before = snapshot();
-      state.free_layout = defaultFreeLayout();
-      selectedId = 'clock';
-      refresh();
-      remember(before);
-      commit('恢复默认布局...');
-      return;
-    }
     const before = snapshot();
     state.free_layout = defaultFreeLayout();
+    selectedIds = new Set(['clock']);
     selectedId = 'clock';
     refresh();
     remember(before);
@@ -458,6 +583,7 @@ export function createFreeLayoutEditor({ state, scheduleApply, syncUi, pickMedia
   }
 
   function changeProperty(mutator, message) {
+    if (selectedIds.size !== 1) return;
     const w = selected();
     if (!w) return;
     const before = snapshot();
@@ -551,7 +677,7 @@ export function createFreeLayoutEditor({ state, scheduleApply, syncUi, pickMedia
   }
   el.size.addEventListener('input', () => {
     const w = selected();
-    if (!w) return;
+    if (!w || selectedIds.size !== 1) return;
     beginLoose();
     w.size = Number(el.size.value);
     el.sizeVal.textContent = `${w.size} px`;
@@ -560,7 +686,7 @@ export function createFreeLayoutEditor({ state, scheduleApply, syncUi, pickMedia
   el.size.addEventListener('change', () => finishLoose('同步字号...'));
   el.panel.addEventListener('input', () => {
     const w = selected();
-    if (!w) return;
+    if (!w || selectedIds.size !== 1) return;
     beginLoose();
     w.panel = Number(el.panel.value);
     el.panelVal.textContent = `${w.panel}%`;
@@ -569,7 +695,7 @@ export function createFreeLayoutEditor({ state, scheduleApply, syncUi, pickMedia
   el.panel.addEventListener('change', () => finishLoose('同步底板透明度...'));
   el.color.addEventListener('input', () => {
     const w = selected();
-    if (!w) return;
+    if (!w || selectedIds.size !== 1) return;
     beginLoose();
     w.color = hexToRgb(el.color.value);
     scheduleApply(140, '同步文字颜色...');
@@ -577,7 +703,7 @@ export function createFreeLayoutEditor({ state, scheduleApply, syncUi, pickMedia
   el.color.addEventListener('change', () => finishLoose('同步文字颜色...'));
   el.fill.addEventListener('input', () => {
     const w = selected();
-    if (!w) return;
+    if (!w || selectedIds.size !== 1) return;
     beginLoose();
     w.fill = hexToRgb(el.fill.value);
     renderLayers();
@@ -600,8 +726,13 @@ export function createFreeLayoutEditor({ state, scheduleApply, syncUi, pickMedia
       return;
     }
     if (typing) return;
-    const w = selected();
-    if (!w) return;
+    if (e.key === 'Delete') {
+      e.preventDefault();
+      deleteWidget();
+      return;
+    }
+    const moving = selectedWidgets();
+    if (!moving.length) return;
     const delta = e.shiftKey ? 10 : 1;
     let dx = 0, dy = 0;
     if (e.key === 'ArrowLeft') dx = -delta;
@@ -610,12 +741,15 @@ export function createFreeLayoutEditor({ state, scheduleApply, syncUi, pickMedia
     else if (e.key === 'ArrowDown') dy = delta;
     else return;
     e.preventDefault();
-    const nx = clamp(w.x + dx, 0, CANVAS - w.width);
-    const ny = clamp(w.y + dy, 0, CANVAS - w.height);
-    if (nx === w.x && ny === w.y) return;
+    const bounds = selectionBounds(moving);
+    dx = clamp(dx, -bounds.minX, CANVAS - bounds.maxX);
+    dy = clamp(dy, -bounds.minY, CANVAS - bounds.maxY);
+    if (dx === 0 && dy === 0) return;
     const before = snapshot();
-    w.x = nx;
-    w.y = ny;
+    for (const w of moving) {
+      w.x += dx;
+      w.y += dy;
+    }
     refresh();
     remember(before);
     scheduleApply(120, '微调控件位置...');

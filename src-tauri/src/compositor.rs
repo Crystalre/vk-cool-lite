@@ -67,6 +67,10 @@ pub struct DisplayConfig {
     pub show_gpu_usage: bool,
     pub show_gpu_power: bool,
     pub show_gpu_freq: bool,
+    pub show_gpu_hotspot: bool,
+    pub show_gpu_vram_temp: bool,
+    pub show_gpu_fan: bool,
+    pub show_cpu_fan: bool,
     pub show_ram_usage: bool,
     pub show_clock: bool,
 }
@@ -91,6 +95,10 @@ impl Default for DisplayConfig {
             show_gpu_usage: false,
             show_gpu_power: false,
             show_gpu_freq: false,
+            show_gpu_hotspot: true,
+            show_gpu_vram_temp: true,
+            show_gpu_fan: true,
+            show_cpu_fan: true,
             show_ram_usage: false,
             show_clock: true,
         }
@@ -307,7 +315,11 @@ impl FrameCompositor {
             )
         };
 
-        // Top-left: adaptive CPU pill (1-line or compact 2-line when power/freq enabled)
+        let main_scale = PxScale::from(22.0);
+        let sub_scale = PxScale::from(19.0);
+
+        // Top-left: one adaptive CPU capsule. Primary readings are the main line;
+        // power/frequency and the optional CPU fan RPM are centered sub-lines.
         let mut cpu_l1 = Vec::new();
         if cfg.show_cpu_temp {
             cpu_l1.push(t.cpu_temp.map(|v| format!("{v}°C")).unwrap_or_else(|| "--°C".to_string()));
@@ -322,32 +334,36 @@ impl FrameCompositor {
         if cfg.show_cpu_freq {
             cpu_l2.push(t.cpu_freq_ghz.map(|v| format!("{v:.2}G")).unwrap_or_else(|| "--G".to_string()));
         }
-        if !cpu_l1.is_empty() || !cpu_l2.is_empty() {
-            let main_scale = PxScale::from(22.0);
-            let sub_scale = PxScale::from(19.0);
-            if !cpu_l1.is_empty() && !cpu_l2.is_empty() {
-                let s1 = format!("CPU {}", cpu_l1.join(" · "));
-                let s2 = cpu_l2.join(" · ");
-                let w1 = measure_text_width(&font, main_scale, &s1);
-                let w2 = measure_text_width(&font, sub_scale, &s2);
-                let pw = (w1.max(w2).ceil() as u32 + 26).clamp(118, 216);
-                blend_rounded_rect_565(&mut self.work_pixels, 20, 20, pw, 72, 14, pill_bg);
-                draw_text_565(&mut self.work_pixels, &font, main_scale, &s1, 20.0 + (pw as f32 - w1) * 0.5, 29.0, cpu_col);
-                draw_text_565(&mut self.work_pixels, &font, sub_scale, &s2, 20.0 + (pw as f32 - w2) * 0.5, 59.0, sub_col);
-            } else {
-                let s1 = if !cpu_l1.is_empty() {
-                    format!("CPU {}", cpu_l1.join(" · "))
-                } else {
-                    format!("CPU {}", cpu_l2.join(" · "))
-                };
-                let w1 = measure_text_width(&font, main_scale, &s1);
-                let pw = (w1.ceil() as u32 + 26).clamp(112, 216);
-                blend_rounded_rect_565(&mut self.work_pixels, 20, 22, pw, 44, 14, pill_bg);
-                draw_text_565(&mut self.work_pixels, &font, main_scale, &s1, 20.0 + (pw as f32 - w1) * 0.5, 32.0, cpu_col);
+        let mut cpu_aux = Vec::new();
+        if cfg.show_cpu_fan {
+            cpu_aux.push(format!(
+                "风扇 {}",
+                t.cpu_fan_rpm.map(|v| format!("{v} RPM")).unwrap_or_else(|| "-- RPM".into())
+            ));
+        }
+        let mut cpu_lines: Vec<(String, PxScale, [u8; 4])> = Vec::new();
+        if !cpu_l1.is_empty() {
+            cpu_lines.push((format!("CPU {}", cpu_l1.join(" · ")), main_scale, cpu_col));
+            if !cpu_l2.is_empty() {
+                cpu_lines.push((cpu_l2.join(" · "), sub_scale, sub_col));
             }
+            for aux in &cpu_aux {
+                cpu_lines.push((aux.clone(), sub_scale, sub_col));
+            }
+        } else if !cpu_l2.is_empty() {
+            cpu_lines.push((format!("CPU {}", cpu_l2.join(" · ")), main_scale, cpu_col));
+            for aux in &cpu_aux {
+                cpu_lines.push((aux.clone(), sub_scale, sub_col));
+            }
+        } else if !cpu_aux.is_empty() {
+            cpu_lines.push((format!("CPU {}", cpu_aux.join(" · ")), main_scale, cpu_col));
+        }
+        if !cpu_lines.is_empty() {
+            draw_stacked_pill(&mut self.work_pixels, &font, false, &cpu_lines, pill_bg);
         }
 
-        // Top-right: adaptive GPU pill (1-line or compact 2-line when power/freq enabled)
+        // Top-right: one adaptive GPU capsule. Hotspot + VRAM temperatures share one
+        // sub-line, and the GPU fan RPM follows, so the capsule never exceeds four lines.
         let mut gpu_l1 = Vec::new();
         if cfg.show_gpu_temp {
             gpu_l1.push(t.gpu_temp.map(|v| format!("{v}°C")).unwrap_or_else(|| "--°C".to_string()));
@@ -362,31 +378,51 @@ impl FrameCompositor {
         if cfg.show_gpu_freq {
             gpu_l2.push(t.gpu_freq_mhz.map(|v| format!("{v}M")).unwrap_or_else(|| "--M".to_string()));
         }
-        if !gpu_l1.is_empty() || !gpu_l2.is_empty() {
-            let main_scale = PxScale::from(22.0);
-            let sub_scale = PxScale::from(19.0);
-            if !gpu_l1.is_empty() && !gpu_l2.is_empty() {
-                let s1 = format!("GPU {}", gpu_l1.join(" · "));
-                let s2 = gpu_l2.join(" · ");
-                let w1 = measure_text_width(&font, main_scale, &s1);
-                let w2 = measure_text_width(&font, sub_scale, &s2);
-                let pw = (w1.max(w2).ceil() as u32 + 26).clamp(118, 216);
-                let x0 = FRAME_WIDTH - 20 - pw;
-                blend_rounded_rect_565(&mut self.work_pixels, x0, 20, pw, 72, 14, pill_bg);
-                draw_text_565(&mut self.work_pixels, &font, main_scale, &s1, x0 as f32 + (pw as f32 - w1) * 0.5, 29.0, gpu_col);
-                draw_text_565(&mut self.work_pixels, &font, sub_scale, &s2, x0 as f32 + (pw as f32 - w2) * 0.5, 59.0, sub_col);
-            } else {
-                let s1 = if !gpu_l1.is_empty() {
-                    format!("GPU {}", gpu_l1.join(" · "))
-                } else {
-                    format!("GPU {}", gpu_l2.join(" · "))
-                };
-                let w1 = measure_text_width(&font, main_scale, &s1);
-                let pw = (w1.ceil() as u32 + 26).clamp(112, 216);
-                let x0 = FRAME_WIDTH - 20 - pw;
-                blend_rounded_rect_565(&mut self.work_pixels, x0, 22, pw, 44, 14, pill_bg);
-                draw_text_565(&mut self.work_pixels, &font, main_scale, &s1, x0 as f32 + (pw as f32 - w1) * 0.5, 32.0, gpu_col);
+        let mut gpu_aux = Vec::new();
+        let mut gpu_temps = Vec::new();
+        if cfg.show_gpu_hotspot {
+            gpu_temps.push(format!(
+                "热点 {}",
+                t.gpu_hotspot_temp.map(|v| format!("{v}°C")).unwrap_or_else(|| "--°C".into())
+            ));
+        }
+        if cfg.show_gpu_vram_temp {
+            gpu_temps.push(format!(
+                "显存 {}",
+                t.gpu_vram_temp.map(|v| format!("{v}°C")).unwrap_or_else(|| "--°C".into())
+            ));
+        }
+        if !gpu_temps.is_empty() {
+            gpu_aux.push(gpu_temps.join(" · "));
+        }
+        if cfg.show_gpu_fan {
+            gpu_aux.push(format!(
+                "风扇 {}",
+                t.gpu_fan_rpm.map(|v| format!("{v} RPM")).unwrap_or_else(|| "-- RPM".into())
+            ));
+        }
+        let mut gpu_lines: Vec<(String, PxScale, [u8; 4])> = Vec::new();
+        if !gpu_l1.is_empty() {
+            gpu_lines.push((format!("GPU {}", gpu_l1.join(" · ")), main_scale, gpu_col));
+            if !gpu_l2.is_empty() {
+                gpu_lines.push((gpu_l2.join(" · "), sub_scale, sub_col));
             }
+            for aux in &gpu_aux {
+                gpu_lines.push((aux.clone(), sub_scale, sub_col));
+            }
+        } else if !gpu_l2.is_empty() {
+            gpu_lines.push((format!("GPU {}", gpu_l2.join(" · ")), main_scale, gpu_col));
+            for aux in &gpu_aux {
+                gpu_lines.push((aux.clone(), sub_scale, sub_col));
+            }
+        } else if !gpu_aux.is_empty() {
+            gpu_lines.push(("GPU".to_string(), main_scale, gpu_col));
+            for aux in &gpu_aux {
+                gpu_lines.push((aux.clone(), sub_scale, sub_col));
+            }
+        }
+        if !gpu_lines.is_empty() {
+            draw_stacked_pill(&mut self.work_pixels, &font, true, &gpu_lines, pill_bg);
         }
 
         // Center-stage clock (with live ticking second hand / 60s sweeping arc) for Builtin themes + optional bottom RAM pill
@@ -844,6 +880,59 @@ fn draw_watch_ticks_565(
             col,
         );
     }
+}
+
+/// Draw one rounded HUD capsule with a main line and up to three centered sub-lines.
+/// Width is shared by every line (capped at 216 px so the CPU/GPU capsules never overlap);
+/// height and baselines grow only when optional readings are enabled.
+fn draw_stacked_pill(
+    pixels: &mut [u16],
+    font: &FontArc,
+    right_anchored: bool,
+    lines: &[(String, PxScale, [u8; 4])],
+    background: [u8; 4],
+) -> u32 {
+    let lines = &lines[..lines.len().min(4)];
+    if lines.is_empty() {
+        return 0;
+    }
+    let widths: Vec<f32> = lines
+        .iter()
+        .map(|(text, scale, _)| measure_text_width(font, *scale, text))
+        .collect();
+    let max_width = widths.iter().copied().fold(0.0f32, f32::max);
+    let (y0, height, main_top): (u32, u32, f32) = match lines.len() {
+        1 => (22, 44, 32.0),
+        2 => (20, 72, 29.0),
+        3 => (20, 99, 28.0),
+        _ => (20, 126, 28.0),
+    };
+    let min_width = if lines.len() == 1 { 112 } else { 118 };
+    let pill_width = (max_width.ceil() as u32 + 26).clamp(min_width, 216);
+    let x0 = if right_anchored {
+        FRAME_WIDTH as i32 - 20 - pill_width as i32
+    } else {
+        20
+    } as u32;
+    blend_rounded_rect_565(pixels, x0, y0, pill_width, height, 14, background);
+    for (index, ((text, scale, color), width)) in lines.iter().zip(widths.iter()).enumerate() {
+        let top = if index == 0 {
+            main_top
+        } else {
+            match (lines.len(), index) {
+                (2, 1) => 59.0,
+                (3, 1) => 56.0,
+                (3, 2) => 83.0,
+                (4, 1) => 55.0,
+                (4, 2) => 81.0,
+                (4, 3) => 107.0,
+                _ => 59.0,
+            }
+        };
+        let x = x0 as f32 + (pill_width as f32 - *width) * 0.5;
+        draw_text_565(pixels, font, *scale, text, x, top, *color);
+    }
+    pill_width
 }
 
 fn load_system_font() -> Option<FontArc> {

@@ -63,15 +63,18 @@
     .topbar-inner {
       width: 100%;
       max-width: 1120px;
-      display: flex;
+      display: grid;
+      grid-template-columns: 1fr auto 1fr;
       align-items: center;
-      justify-content: space-between;
+      gap: 12px;
     }
 
     .brand {
       display: flex;
       align-items: center;
       gap: 9px;
+      justify-self: start;
+      min-width: 0;
     }
     .brand-logo {
       width: 22px;
@@ -105,6 +108,8 @@
       display: flex;
       align-items: center;
       gap: 10px;
+      justify-self: end;
+      min-width: 0;
     }
 
     .sync-status {
@@ -445,7 +450,7 @@
     .right-col {
       display: flex;
       flex-direction: column;
-      gap: 12px;
+      gap: 10px;
       min-height: 0;
     }
 
@@ -478,13 +483,13 @@
     .theme-grid {
       display: grid;
       grid-template-columns: repeat(3, 1fr);
-      gap: 6px;
+      gap: 5px;
     }
     .theme-btn {
       display: flex;
       align-items: center;
       gap: 7px;
-      padding: 6px 8px;
+      padding: 5px 7px;
       border-radius: 9px;
       border: 1px solid var(--border);
       background: var(--subtle);
@@ -534,7 +539,7 @@
       border: 1.5px dashed rgba(15, 23, 42, 0.14);
       background: var(--subtle);
       border-radius: 10px;
-      padding: 10px 12px;
+      padding: 8px 10px;
       display: flex;
       align-items: center;
       justify-content: space-between;
@@ -584,18 +589,18 @@
       flex: 1;
       min-height: 0;
       justify-content: flex-start;
-      gap: 10px;
+      gap: 8px;
     }
     .toggle-grid {
       display: grid;
       grid-template-columns: 1fr 1fr;
-      gap: 4px 12px;
+      gap: 3px 10px;
     }
     .t-row {
       display: flex;
       align-items: center;
       justify-content: space-between;
-      padding: 4px 7px;
+      padding: 3px 7px;
       border-radius: 8px;
       transition: background 0.12s ease;
       gap: 6px;
@@ -674,32 +679,29 @@
     .switch input:checked + .slider { background: var(--accent); }
     .switch input:checked + .slider::before { transform: translateX(16px); }
 
-    /* Layout mode switch + free-layout editor */
-    .mode-card {
-      background: var(--surface);
-      border: 1px solid var(--border);
-      border-radius: 14px;
-      padding: 8px 12px;
-      box-shadow: var(--shadow-sm);
-      display: flex;
-      align-items: center;
-      gap: 12px;
-      flex-shrink: 0;
-    }
-    .mode-seg { flex-shrink: 0; }
-    .mode-seg .seg-btn { padding: 6px 14px; font-family: var(--sans); font-size: 12px; }
-    .mode-hint {
-      font-size: 11px;
-      color: var(--muted);
-      line-height: 1.35;
-      min-width: 0;
-    }
+    /* Layout mode switch lives in the topbar so the right column can use its
+       full height for the theme, media and telemetry cards. */
+    .topbar-mode { flex-shrink: 0; justify-self: center; }
+    .topbar-mode .seg-btn { padding: 5px 13px; font-family: var(--sans); font-size: 12px; }
     .classic-controls {
       display: flex;
       flex-direction: column;
-      gap: 12px;
+      gap: 10px;
       min-height: 0;
       flex: 1;
+      overflow-y: auto;
+      scrollbar-width: thin;
+      scrollbar-color: #cbd5e1 transparent;
+      padding-right: 1px;
+    }
+    .classic-controls > .card {
+      padding: 12px 14px;
+      gap: 10px;
+    }
+    .classic-controls > .telemetry-card { gap: 8px; }
+    .classic-controls > .telemetry-card .toggle-grid {
+      flex: 1;
+      align-content: space-evenly;
     }
     .classic-controls[hidden], .free-panel[hidden], .layout-overlay[hidden] { display: none; }
     .free-panel {
@@ -789,6 +791,15 @@
       transition: opacity 0.12s ease;
     }
     .fl-props.disabled { opacity: 0.38; pointer-events: none; }
+    .fl-multi-note {
+      border: 1px solid rgba(2, 132, 199, 0.2);
+      border-radius: 8px;
+      background: var(--accent-soft);
+      color: var(--accent);
+      font-size: 10.5px;
+      line-height: 1.45;
+      padding: 6px 8px;
+    }
     .fl-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 6px 10px; }
     .fl-geometry { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; }
     .fl-field { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
@@ -886,6 +897,10 @@
           <span class="brand-name">VK-Cool Lite</span>
           <span class="res-chip">480×480</span>
         </div>
+        <div class="seg topbar-mode" id="layout-mode-seg" role="group" aria-label="布局模式">
+          <button class="seg-btn active" data-mode="classic">经典表盘</button>
+          <button class="seg-btn" data-mode="free">自由布局</button>
+        </div>
         <div class="top-right">
           <div class="sync-status" id="sync-status">
             <span class="spinner"></span>
@@ -920,10 +935,14 @@
                   <div class="hud-pill cpu" id="hud-cpu">
                     <span id="hud-cpu-l1">CPU --</span>
                     <span class="hud-pill-sub" id="hud-cpu-l2" style="display:none"></span>
+                    <span class="hud-pill-sub" id="hud-cpu-l3" style="display:none"></span>
+                    <span class="hud-pill-sub" id="hud-cpu-l4" style="display:none"></span>
                   </div>
                   <div class="hud-pill gpu" id="hud-gpu">
                     <span id="hud-gpu-l1">GPU --</span>
                     <span class="hud-pill-sub" id="hud-gpu-l2" style="display:none"></span>
+                    <span class="hud-pill-sub" id="hud-gpu-l3" style="display:none"></span>
+                    <span class="hud-pill-sub" id="hud-gpu-l4" style="display:none"></span>
                   </div>
                 </div>
                 <div class="hud-center" id="hud-center">
@@ -969,14 +988,6 @@
 
       <!-- Right Column: Builtin Themes + Unified Dropzone + Live Telemetry -->
       <section class="right-col">
-        <div class="mode-card">
-          <div class="seg mode-seg" id="layout-mode-seg">
-            <button class="seg-btn active" data-mode="classic">经典表盘</button>
-            <button class="seg-btn" data-mode="free">自由布局</button>
-          </div>
-          <span class="mode-hint" id="mode-hint">经典表盘：6 套内置主题与固定 HUD；切换到自由布局可任意拖放控件。</span>
-        </div>
-
         <div class="classic-controls" id="classic-controls">
         <div class="card">
           <div class="card-title">
@@ -1120,6 +1131,35 @@
               </div>
             </div>
 
+            <div class="t-row">
+              <span class="t-name">GPU 热点温度</span>
+              <div class="t-right">
+                <span class="live-val muted" id="val-gpu-hotspot">--°C</span>
+                <label class="switch"><input type="checkbox" id="sw-gpu-hotspot" checked /><span class="slider"></span></label>
+              </div>
+            </div>
+            <div class="t-row">
+              <span class="t-name">显存温度</span>
+              <div class="t-right">
+                <span class="live-val muted" id="val-gpu-vram">--°C</span>
+                <label class="switch"><input type="checkbox" id="sw-gpu-vram" checked /><span class="slider"></span></label>
+              </div>
+            </div>
+            <div class="t-row">
+              <span class="t-name">CPU 风扇转速</span>
+              <div class="t-right">
+                <span class="live-val muted" id="val-cpu-fan">-- RPM</span>
+                <label class="switch"><input type="checkbox" id="sw-cpu-fan" checked /><span class="slider"></span></label>
+              </div>
+            </div>
+            <div class="t-row">
+              <span class="t-name">GPU 风扇转速</span>
+              <div class="t-right">
+                <span class="live-val muted" id="val-gpu-fan">-- RPM</span>
+                <label class="switch"><input type="checkbox" id="sw-gpu-fan" checked /><span class="slider"></span></label>
+              </div>
+            </div>
+
           </div>
         </div>
 
@@ -1133,7 +1173,7 @@
           <div class="fl-head">
             <div>
               <div class="fl-title">自由布局编辑器</div>
-              <div class="fl-sub">拖动控件移动 · 右下角手柄缩放 · 方向键微调</div>
+              <div class="fl-sub">拖动 · 缩放 · Shift 点击多选 · 方向键微调</div>
             </div>
             <div class="fl-tools">
               <button class="fl-btn icon" id="fl-undo" title="撤销 (Ctrl+Z)">↶</button>
@@ -1153,13 +1193,14 @@
           <div class="fl-row">
             <select class="fl-select" id="fl-add-metric" title="选择要添加的控件类型"></select>
             <button class="fl-btn primary" id="fl-add">+ 添加控件</button>
-            <button class="fl-btn" id="fl-duplicate">复制</button>
-            <button class="fl-btn danger" id="fl-delete">删除</button>
-            <button class="fl-btn icon" id="fl-layer-up" title="上移一层">↑</button>
-            <button class="fl-btn icon" id="fl-layer-down" title="下移一层">↓</button>
+            <button class="fl-btn" id="fl-duplicate" title="复制选中控件（支持多选）">复制</button>
+            <button class="fl-btn danger" id="fl-delete" title="删除选中控件（支持多选）">删除</button>
+            <button class="fl-btn icon" id="fl-layer-up" title="上移选中控件（支持多选）">↑</button>
+            <button class="fl-btn icon" id="fl-layer-down" title="下移选中控件（支持多选）">↓</button>
           </div>
 
           <div class="fl-layers" id="fl-layers"></div>
+          <div class="fl-multi-note" id="fl-multi-note" hidden></div>
 
           <div class="fl-props" id="fl-props">
             <div class="fl-grid">

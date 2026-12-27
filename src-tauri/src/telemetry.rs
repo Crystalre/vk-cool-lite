@@ -1,3 +1,4 @@
+use crate::board_fans::CpuFanSensor;
 use crate::pawnio::{PawnIoAmdSensor, PawnIoStatus};
 use chrono::{Local, Timelike};
 use nvml_wrapper::enum_wrappers::device::{Clock, TemperatureSensor};
@@ -25,9 +26,13 @@ pub struct TelemetrySnapshot {
     pub cpu_temp_note: Option<String>,
     pub cpu_temp_action: Option<String>, // "install_pawnio" | "relaunch_admin"
     pub gpu_temp: Option<u32>,
+    pub gpu_vram_temp: Option<u32>,
     pub gpu_usage: Option<u32>,
     pub gpu_power_w: Option<u32>,
     pub gpu_freq_mhz: Option<u32>,
+    pub gpu_hotspot_temp: Option<u32>,
+    pub gpu_fan_rpm: Option<u32>,
+    pub cpu_fan_rpm: Option<u32>,
     pub ram_usage: u32,
     pub clock: String,
     pub clock_sec: String,
@@ -418,6 +423,9 @@ mod amd;
 #[derive(Clone, Copy, Debug, Default)]
 struct GpuSample {
     temp: Option<u32>,
+    vram_temp: Option<u32>,
+    hotspot_temp: Option<u32>,
+    fan_rpm: Option<u32>,
     usage: Option<u32>,
     power_w: Option<u32>,
     freq_mhz: Option<u32>,
@@ -425,7 +433,7 @@ struct GpuSample {
 
 impl GpuSample {
     fn rank(&self, discrete: bool) -> Option<(bool, usize, bool, bool)> {
-        let count = [self.temp, self.usage, self.power_w, self.freq_mhz]
+        let count = [self.temp, self.vram_temp, self.usage, self.power_w, self.freq_mhz, self.hotspot_temp, self.fan_rpm]
             .into_iter()
             .flatten()
             .count();
@@ -466,6 +474,9 @@ impl GpuSource {
         };
         GpuSample {
             temp: dev.temperature(TemperatureSensor::Gpu).ok(),
+            vram_temp: None,
+            hotspot_temp: None,
+            fan_rpm: None,
             usage: dev.utilization_rates().ok().map(|r| r.gpu),
             power_w: dev
                 .power_usage()
@@ -491,6 +502,7 @@ pub struct TelemetryCollector {
     has_prev: bool,
     gpu: GpuSource,
     pawnio: PawnIoAmdSensor,
+    cpu_fan: CpuFanSensor,
     cpu_base_mhz: u32,
     pdh_query: *mut c_void,
     pdh_perf_counter: *mut c_void,
@@ -589,6 +601,7 @@ impl TelemetryCollector {
             has_prev: false,
             gpu: GpuSource::detect(),
             pawnio: PawnIoAmdSensor::new(),
+            cpu_fan: CpuFanSensor::new(),
             cpu_base_mhz: query_cpu_base_mhz(),
             pdh_query,
             pdh_perf_counter,
@@ -773,8 +786,12 @@ impl TelemetryCollector {
 
         let gpu = self.gpu.sample();
         let gpu_temp = gpu.temp;
+        let gpu_vram_temp = gpu.vram_temp;
+        let gpu_hotspot_temp = gpu.hotspot_temp;
+        let gpu_fan_rpm = gpu.fan_rpm;
         let gpu_power_w = gpu.power_w;
         let gpu_freq_mhz = gpu.freq_mhz;
+        let cpu_fan_rpm = self.cpu_fan.sample();
         // Always prefer Windows PDH GPU Engine utilization (matches Task Manager & avoids NVML low-clock inflation)
         let gpu_usage = pdh_gpu_usage.or(gpu.usage);
 
@@ -794,9 +811,13 @@ impl TelemetryCollector {
             cpu_temp_note,
             cpu_temp_action,
             gpu_temp,
+            gpu_vram_temp,
+            gpu_hotspot_temp,
             gpu_usage,
             gpu_power_w,
             gpu_freq_mhz,
+            gpu_fan_rpm,
+            cpu_fan_rpm,
             ram_usage,
             clock,
             clock_sec,

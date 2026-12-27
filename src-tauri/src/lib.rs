@@ -1,3 +1,4 @@
+mod board_fans;
 mod compositor;
 mod free_layout;
 mod pawnio;
@@ -249,6 +250,9 @@ fn spawn_engine_loop(engine: Arc<SharedEngine>) {
                     cfg.show_gpu_power,
                     cfg.show_gpu_freq,
                     cfg.show_ram_usage
+                ) + &format!(
+                    "|{:?}|{:?}|{:?}|{:?}",
+                    telem.gpu_hotspot_temp, telem.gpu_vram_temp, telem.cpu_fan_rpm, telem.gpu_fan_rpm
                 );
                 if dirty || sig != last_static_sig {
                     let mut comp = engine.compositor.lock();
