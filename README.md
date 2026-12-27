@@ -21,6 +21,10 @@
 | 整帧长度 | `460816` 字节 = 8 字节帧头 + `480×480×2` 字节 UYVY + 8 字节帧尾 |
 | 面板物料码 | `MCVKA05`（由官方驱动日志识别；设备序列号已省略） |
 
+### 下载 v0.3.0
+
+Windows x64 便携包与独立可执行文件发布在 [GitHub Releases](https://github.com/Crystalre/vk-cool-lite/releases/latest)。解压后请使用 `run-vk-cool-admin.cmd` 启动，详细说明与已知限制见 [v0.3.0 发布说明](docs/release-v0.3.0.md)。
+
 ### 适配实现要点
 
 - 新增独立零依赖驱动 crate：`src-tauri/ms9132-driver/`
