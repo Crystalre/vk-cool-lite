@@ -21,9 +21,9 @@
 | 整帧长度 | `460816` 字节 = 8 字节帧头 + `480×480×2` 字节 UYVY + 8 字节帧尾 |
 | 面板物料码 | `MCVKA05`（由官方驱动日志识别；设备序列号已省略） |
 
-### 下载 v0.3.0
+### 下载 v0.3.1
 
-Windows x64 便携包与独立可执行文件发布在 [GitHub Releases](https://github.com/Crystalre/vk-cool-lite/releases/latest)。解压后请使用 `run-vk-cool-admin.cmd` 启动，详细说明与已知限制见 [v0.3.0 发布说明](docs/release-v0.3.0.md)。
+Windows x64 便携包与独立可执行文件发布在 [GitHub Releases](https://github.com/Crystalre/vk-cool-lite/releases/latest)。v0.3.1 起直接双击 exe 会自动请求管理员权限，也可继续使用 `run-vk-cool-admin.cmd`；详细说明与已知限制见 [v0.3.1 发布说明](docs/release-v0.3.1.md)。
 
 ### 适配实现要点
 
@@ -56,7 +56,7 @@ Windows x64 便携包与独立可执行文件发布在 [GitHub Releases](https:/
 
 ### 使用注意
 
-1. **本机请以管理员身份启动**：双击项目根目录的 `run-vk-cool-admin.cmd`，在 UAC 弹窗点“是”。本机 Windows 11 Insider Preview（Build 29728）自带的 WebView2 159.0.4402.78 在非管理员令牌下启动即于 `msedge_elf.dll` 崩溃（异常 `0x80000003`）；对照测试过微软固定版 158.0.4370.61，同样在非管理员下崩溃，且不随应用分发。管理员 + 系统 WebView2 159 的组合已实机验证窗口与推流均正常。应用使用独立的 `%LOCALAPPDATA%\VK-Cool-Lite\WebView_Admin_V36` 数据目录，不碰旧版的 `WebView_Admin`。
+1. **需要管理员权限**：v0.3.1 起应用会在创建托盘/推流引擎前自动请求 UAC 提权；直接双击 exe 也可以，点“是”即可。仍可双击项目根目录的 `run-vk-cool-admin.cmd`。本机 Windows 11 Insider Preview（Build 29728）自带的 WebView2 159.0.4402.78 在非管理员令牌下启动即于 `msedge_elf.dll` 崩溃（异常 `0x80000003`）；对照测试过微软固定版 158.0.4370.61，同样在非管理员下崩溃，且不随应用分发。管理员 + 系统 WebView2 159 的组合已实机验证窗口与推流均正常。应用使用独立的 `%LOCALAPPDATA%\VK-Cool-Lite\WebView_Admin_V36` 数据目录，不碰旧版的 `WebView_Admin`。
 2. 使用前必须彻底退出官方 `Myth.Cool`（包括托盘图标），否则独占的 HID / bulk 句柄会导致连接失败。
 3. `MI_03` 必须已绑定 `libusb-win32`（本机由官方 Myth.Cool 驱动安装器绑定，`libusb0.dll` 位于 `C:\Windows\System32`）。不要用 Zadig 改成 WinUSB；卸载官方软件不影响已绑定的驱动。本交付在 exe 同目录附带了 `libusb0.dll` 作为后备。
 4. 构建需要 Rust stable（MSVC 工具链）、Node.js 18+、Visual Studio Build Tools（MSVC + Windows SDK）。命令与上游一致：`npm install` 后执行 `npm run tauri build -- --no-bundle`，产物在 `src-tauri/target/release/vk-cool-lite.exe`。本机验证使用 Rust 1.101.0、Node.js 22.24.0、MSVC 14.44 与 Windows SDK 10.0.26100。

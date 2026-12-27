@@ -444,6 +444,16 @@ fn open_or_focus_main_window(app: &AppHandle) {
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     configure_bundled_webview_runtime();
+    // On Windows Insider builds this app's WebView2 only starts with an elevated token.
+    // Always request elevation before creating the tray/engine, so launching the exe directly
+    // (or from a background launcher) can never leave a windowless tray-only process behind.
+    // If the user declines UAC, exit cleanly instead of silently continuing without a window.
+    if !is_elevated() {
+        if let Err(e) = relaunch_as_admin() {
+            diag_log(&format!("启动时需要管理员权限，但提权失败: {e}"));
+        }
+        return;
+    }
     if !acquire_single_instance_mutex() {
         return;
     }
