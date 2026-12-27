@@ -18,6 +18,48 @@ use telemetry::{
 };
 use usb_display::{DeviceStatus, UsbDisplay};
 
+/// Record a rare GUI-subsystem startup failure (there is no console in release builds).
+/// Prefers `%LOCALAPPDATA%\VK-Cool-Lite\webview-error.log`, falling back to the exe directory.
+pub fn diag_log(message: &str) {
+    use std::io::Write;
+    let base = std::env::var("LOCALAPPDATA").unwrap_or_else(|_| ".".to_string());
+    let dir = PathBuf::from(base).join("VK-Cool-Lite");
+    let mut targets = vec![dir.join("webview-error.log")];
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(parent) = exe.parent() {
+            targets.push(parent.join("vk-cool-lite-error.log"));
+        }
+    }
+    for path in targets {
+        if let Some(parent) = path.parent() {
+            let _ = std::fs::create_dir_all(parent);
+        }
+        if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(&path) {
+            let _ = writeln!(f, "{} {}", chrono::Local::now().format("%Y-%m-%d %H:%M:%S"), message);
+            break;
+        }
+    }
+}
+
+/// Optional self-contained runtime override: if a known-good fixed-version WebView2 runtime
+/// is placed next to the executable (`WebView2Runtime\msedgewebview2.exe`), point only this
+/// process at it. An explicit `WEBVIEW2_BROWSER_EXECUTABLE_FOLDER` set by the user always wins.
+fn configure_bundled_webview_runtime() {
+    if std::env::var_os("WEBVIEW2_BROWSER_EXECUTABLE_FOLDER").is_some() {
+        return;
+    }
+    let Ok(exe) = std::env::current_exe() else {
+        return;
+    };
+    let Some(dir) = exe.parent() else {
+        return;
+    };
+    let runtime = dir.join("WebView2Runtime");
+    if runtime.join("msedgewebview2.exe").is_file() {
+        std::env::set_var("WEBVIEW2_BROWSER_EXECUTABLE_FOLDER", &runtime);
+    }
+}
+
 #[derive(Debug, Clone, serde::Serialize)]
 pub struct AppStateSnapshot {
     pub config: DisplayConfig,
@@ -77,7 +119,7 @@ impl SharedEngine {
             telemetry: Mutex::new(initial_telemetry),
             device: Mutex::new(DeviceStatus {
                 connected: false,
-                device_name: "Vk-Copl-08".to_string(),
+                device_name: "VK V36 AMG · MS USB Display".to_string(),
                 resolution: "480x480".to_string(),
                 error: Some("正在连接设备...".to_string()),
             }),
@@ -312,10 +354,12 @@ fn relaunch_admin(app: AppHandle, engine: tauri::State<'_, Arc<SharedEngine>>) -
 
 fn webview_data_dir() -> PathBuf {
     let base = std::env::var("LOCALAPPDATA").unwrap_or_else(|_| ".".to_string());
+    // Use fresh V36 profiles: the legacy WebView_User / WebView_Admin folders may be
+    // locked or left in an incompatible state by the earlier 374A WinUSB build.
     let sub = if is_elevated() {
-        "WebView_Admin"
+        "WebView_Admin_V36"
     } else {
-        "WebView_User"
+        "WebView_User_V36"
     };
     PathBuf::from(base).join("VK-Cool-Lite").join(sub)
 }
@@ -349,25 +393,30 @@ fn open_or_focus_main_window(app: &AppHandle) {
             WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))
         });
     }
-    if let Ok(win) = builder.build()
-    {
-        force_focus_window(&win);
-        // Re-assert foreground once WebView2 completes initial paint so it never drops behind other apps
-        let app_clone = app.clone();
-        std::thread::spawn(move || {
-            std::thread::sleep(Duration::from_millis(140));
-            let app_inner = app_clone.clone();
-            let _ = app_clone.run_on_main_thread(move || {
-                if let Some(w) = app_inner.get_webview_window("main") {
-                    force_focus_window(&w);
-                }
+    match builder.build() {
+        Ok(win) => {
+            force_focus_window(&win);
+            // Re-assert foreground once WebView2 completes initial paint so it never drops behind other apps
+            let app_clone = app.clone();
+            std::thread::spawn(move || {
+                std::thread::sleep(Duration::from_millis(140));
+                let app_inner = app_clone.clone();
+                let _ = app_clone.run_on_main_thread(move || {
+                    if let Some(w) = app_inner.get_webview_window("main") {
+                        force_focus_window(&w);
+                    }
+                });
             });
-        });
+        }
+        Err(e) => {
+            diag_log(&format!("创建主窗口失败: {e}"));
+        }
     }
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    configure_bundled_webview_runtime();
     if !acquire_single_instance_mutex() {
         return;
     }

@@ -76,7 +76,7 @@ impl Default for DisplayConfig {
             fps: 24,
             brightness: 88,
             pushing: true,
-            swap_rb: true,
+            swap_rb: false,
             show_cpu_temp: true,
             show_cpu_usage: true,
             show_cpu_power: false,
@@ -198,17 +198,10 @@ impl FrameCompositor {
             g_lut[i] = ((i as u32 * b + 50) / 100).min(63) as u16;
         }
 
-        if cfg.swap_rb {
-            for (i, &px) in self.work_pixels.iter().enumerate() {
-                let r = r_lut[((px >> 11) & 0x1F) as usize];
-                let g = g_lut[((px >> 5) & 0x3F) as usize];
-                let bl = b_lut[(px & 0x1F) as usize];
-                let out_px = (bl << 11) | (g << 5) | r;
-                let bytes = out_px.to_le_bytes();
-                self.out_bytes[i * 2] = bytes[0];
-                self.out_bytes[i * 2 + 1] = bytes[1];
-            }
-        } else if cfg.brightness >= 100 {
+        // MS9132 expects logical RGB565 here; the driver converts it to YUV422/UYVY itself.
+        // The legacy WinUSB-only R/B swap is therefore intentionally not applied.
+        let _ = cfg.swap_rb;
+        if cfg.brightness >= 100 {
             for (i, &px) in self.work_pixels.iter().enumerate() {
                 let bytes = px.to_le_bytes();
                 self.out_bytes[i * 2] = bytes[0];

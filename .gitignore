@@ -3,6 +3,12 @@ node_modules/
 dist/
 src-tauri/target/
 src-tauri/gen/
+src-tauri/ms9132-driver/target/
+src-tauri/ms9132-driver/Cargo.lock
+
+# Local portable packaging artifacts
+portable/
+VK-Cool-Lite-*.zip
 
 # Dev design drafts & local artifacts
 stitch_*.html

@@ -1,0 +1,14 @@
+[package]
+name = "ms9132-driver"
+version = "0.1.0"
+edition = "2021"
+description = "MacroSilicon MS9132 LCD driver for Valkyrie VK V36 AMG (480x480, VIC 143)"
+license = "MIT"
+
+[lib]
+name = "ms9132_driver"
+path = "src/lib.rs"
+
+[[bin]]
+name = "msdiag"
+path = "src/bin/msdiag.rs"

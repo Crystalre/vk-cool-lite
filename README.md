@@ -4,6 +4,50 @@
 
 告别近 300 MB 的 32 位 Electron 缝合怪与动辄吃掉 10%~40% GPU 的官方控制软件，让水冷真正回归安静与低温。
 
+---
+
+## ✅ 本构建已适配：瓦尔基里 VK V36 AMG（MS9132 / 480×480）
+
+当前这份源码已在上游 `ysyms/vk-cool-lite` 基础上完成 **VK V36 AMG** 的真机适配，不再是原版的 `374A:A005 / Vk-Copl-08` WinUSB 协议：
+
+| 项目 | 本机 V36 AMG 实际值 |
+| :--- | :--- |
+| USB 硬件 ID | `USB\VID_345F&PID_9132`（MS USB Display，宏晶微 MS9132 桥接） |
+| 控制通道 | `MI_00` HID 特征报文（9 字节，Report ID 0），系统自带 `hidusb` |
+| 像素通道 | `MI_03` Bulk OUT 端点 `0x04`，驱动必须为 `libusb-win32`（`libusb0.sys`） |
+| 物理屏幕 | 3.95 英寸 IPS，`480×480` |
+| 面板模式 | `VIC = 143`（官方驱动日志：`display 14526976 set_param, 480 x 480, vic 143!`） |
+| 像素格式 | `0x22` = YUV422 / UYVY（官方日志：`set_video_in: 480x480, color=0x22, colSel=0x0`） |
+| 整帧长度 | `460816` 字节 = 8 字节帧头 + `480×480×2` 字节 UYVY + 8 字节帧尾 |
+| 面板物料码 | `MCVKA05`（由官方驱动日志识别；设备序列号已省略） |
+
+### 适配实现要点
+
+- 新增独立零依赖驱动 crate：`src-tauri/ms9132-driver/`
+  - `src/lib.rs`：76 条 HID 冷启动初始化序列（几何命令按 V36 AMG 的 480×480 / VIC 143 / 0x22 生成）、首帧后解除 mem-freeze 的 4 条命令、每 30 帧一次 `B5 00 32` 保活；整帧 64 KiB 分块 bulk 推送与失败重试。
+  - `src/uyvy.rs`：RGB565 → BT.601 studio-swing UYVY（`U Y0 V Y1`，水平两像素共享 U/V）查表转换，复用缓冲区零逐帧分配。
+  - `src/win.rs`：HID 通过 `hid.dll` / `setupapi.dll` 枚举打开；像素通道动态加载系统 `libusb0.dll` 的 `libusb0.sys` 后端。**全程不调用 `usb_reset`**（MS9132 复位会固件挂死）。
+  - `src/bin/msdiag.rs`：独立硬件诊断程序，可推送四色象限 + 移动黄条的 480×480 测试卡。
+- 应用侧 `src-tauri/src/usb_display.rs` 改为调用 `ms9132_driver::Ms9132Display`；合成器继续输出逻辑 RGB565，不再做原 WinUSB 专用的 R/B 交换（旧配置字段保留反序列化兼容，但界面已移除无效开关）。
+- CPU 监控沿用上游 PawnIO（AMD Zen 1~5）；GPU 监控沿用上游 AMD ADL2 PMLog / NVIDIA NVML，二者与屏幕协议无关。
+
+### 本机验证结果（AMD Ryzen 9 7950X + Radeon RX 7900 XTX + Windows 11 x64）
+
+- 驱动单元测试 4 项全部通过（初始化序列 76 条与几何字节、官方帧长 460816、纯色 BT.601 数值、色度两像素平均）。
+- 真机 `msdiag`：`CONNECTED (HID init command warnings: 0)`，连续推送 150 帧全部成功（稳定约 12 ms/帧，实测 20 fps 推流约 7.5 秒）。
+- 肉眼验收：左上红、右上绿、左下蓝、右下白四色象限方向与颜色均正确，黄色竖条从左向右正常移动，中央黑色十字位置正确。
+- 完整应用以管理员身份启动验证通过：窗口显示 `VK V36 AMG · MS USB Display 已连接`、`480×480` 与 `已同步`；界面预览为冰川指针时钟；实测遥测读数包含 CPU 温度 59°C / 占用 10% / 功耗 62W / 频率 4.37GHz、GPU 温度 25°C / 占用 1% / 功耗 97W、内存 17%；冷头实屏显示冰川主题表盘。
+
+### 使用注意
+
+1. **本机请以管理员身份启动**：双击项目根目录的 `run-vk-cool-admin.cmd`，在 UAC 弹窗点“是”。本机 Windows 11 Insider Preview（Build 29728）自带的 WebView2 159.0.4402.78 在非管理员令牌下启动即于 `msedge_elf.dll` 崩溃（异常 `0x80000003`）；对照测试过微软固定版 158.0.4370.61，同样在非管理员下崩溃，且不随应用分发。管理员 + 系统 WebView2 159 的组合已实机验证窗口与推流均正常。应用使用独立的 `%LOCALAPPDATA%\VK-Cool-Lite\WebView_Admin_V36` 数据目录，不碰旧版的 `WebView_Admin`。
+2. 使用前必须彻底退出官方 `Myth.Cool`（包括托盘图标），否则独占的 HID / bulk 句柄会导致连接失败。
+3. `MI_03` 必须已绑定 `libusb-win32`（本机由官方 Myth.Cool 驱动安装器绑定，`libusb0.dll` 位于 `C:\Windows\System32`）。不要用 Zadig 改成 WinUSB；卸载官方软件不影响已绑定的驱动。本交付在 exe 同目录附带了 `libusb0.dll` 作为后备。
+4. 构建需要 Rust stable（MSVC 工具链）、Node.js 18+、Visual Studio Build Tools（MSVC + Windows SDK）。命令与上游一致：`npm install` 后执行 `npm run tauri build -- --no-bundle`，产物在 `src-tauri/target/release/vk-cool-lite.exe`。本机验证使用 Rust 1.101.0、Node.js 22.24.0、MSVC 14.44 与 Windows SDK 10.0.26100。
+5. 仓库根目录的 `run-vk-cool-admin.cmd` 会用管理员身份启动构建产物，用于规避上述本机非管理员 WebView2 崩溃。视频转码可选依赖系统中的 `ffmpeg`；内置表盘、图片、GIF 等无需 ffmpeg。
+
+> 以下为上游原始说明，其中关于 B360-LCD / WinUSB / `374A:A005` 的描述仅适用于原版代码；本构建的实际协议以上方适配说明为准。
+
 > [!IMPORTANT]
 > **仅提供源码，不发布预编译 Release**：本仓库仅开源全部源代码，不提供预编译二进制安装包，请拉取源码后按下方说明在本地自行编译。
 

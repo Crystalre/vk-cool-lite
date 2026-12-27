@@ -40,7 +40,7 @@ let lastTelemetry = {
   second: 30,
   date_str: '---',
 };
-let lastDevice = { connected: false, device_name: 'Vk-Copl-08', resolution: '480x480', error: null };
+let lastDevice = { connected: false, device_name: 'VK V36 AMG · MS USB Display', resolution: '480x480', error: null };
 let syncTimer = null;
 let syncSeq = 0;
 
@@ -103,7 +103,6 @@ const swGpuUsage = document.getElementById('sw-gpu-usage');
 const swGpuPower = document.getElementById('sw-gpu-power');
 const swGpuFreq = document.getElementById('sw-gpu-freq');
 const swRamUsage = document.getElementById('sw-ram-usage');
-const swSwapRb = document.getElementById('sw-swap-rb');
 
 function detectKindByExt(path) {
   const ext = (path.split('.').pop() || '').toLowerCase();
@@ -582,7 +581,6 @@ function syncUi() {
   swGpuPower.checked = Boolean(state.show_gpu_power);
   swGpuFreq.checked = Boolean(state.show_gpu_freq);
   swRamUsage.checked = Boolean(state.show_ram_usage);
-  swSwapRb.checked = state.swap_rb;
 
   document.querySelectorAll('#fps-seg .seg-btn').forEach((btn) => {
     btn.classList.toggle('active', Number(btn.dataset.fps) === state.fps);
@@ -694,7 +692,6 @@ pushToggle.addEventListener('change', () => {
   [swGpuPower, 'show_gpu_power'],
   [swGpuFreq, 'show_gpu_freq'],
   [swRamUsage, 'show_ram_usage'],
-  [swSwapRb, 'swap_rb'],
 ].forEach(([el, key]) => {
   el.addEventListener('change', () => {
     state[key] = el.checked;
