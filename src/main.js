@@ -1,6 +1,7 @@
 import { invoke, convertFileSrc } from '@tauri-apps/api/core';
 import { getCurrentWebviewWindow } from '@tauri-apps/api/webviewWindow';
 import { open } from '@tauri-apps/plugin-dialog';
+import { createFreeLayoutEditor } from './free-layout.js';
 
 const state = {
   media_kind: 'builtin',
@@ -10,6 +11,8 @@ const state = {
   brightness: 88,
   pushing: true,
   swap_rb: false,
+  layout_mode: 'classic',
+  free_layout: null,
   show_cpu_temp: true,
   show_cpu_usage: true,
   show_cpu_power: false,
@@ -81,6 +84,11 @@ const dropzone = document.getElementById('dropzone');
 const kindChip = document.getElementById('kind-chip');
 const fileLabel = document.getElementById('file-label');
 const adminBtn = document.getElementById('admin-btn');
+const classicControls = document.getElementById('classic-controls');
+const freeLayoutPanel = document.getElementById('free-layout-panel');
+const modeHint = document.getElementById('mode-hint');
+const modeButtons = document.querySelectorAll('#layout-mode-seg .seg-btn');
+let freeEditor = null;
 
 const valClock = document.getElementById('val-clock');
 const valCpuUsage = document.getElementById('val-cpu-usage');
@@ -128,7 +136,7 @@ function updateViewportScale() {
     currentUiScale = scale;
     document.documentElement.style.setProperty('--ui-scale', String(scale));
   }
-  if (state.media_kind === 'builtin') {
+  if (state.layout_mode !== 'free' && state.media_kind === 'builtin') {
     drawBuiltinThemeCanvas(state.builtin_theme);
   }
 }
@@ -363,6 +371,8 @@ let previewLastDrawMs = 0;
 let previewActiveFps = 0;
 let previewInFlight = false;
 let lastCachedFrames = -1;
+let freePreviewTimer = null;
+let freePreviewInFlight = false;
 
 function stopVideoPreviewLoop() {
   if (previewRafId !== null) {
@@ -373,7 +383,7 @@ function stopVideoPreviewLoop() {
 }
 
 async function fetchSinglePreviewFrame() {
-  if (previewInFlight || state.media_kind === 'builtin' || state.media_kind === 'image') return;
+  if (previewInFlight || state.layout_mode === 'free' || state.media_kind === 'builtin' || state.media_kind === 'image') return;
   previewInFlight = true;
   try {
     const buf = await invoke('get_preview_frame');
@@ -402,6 +412,7 @@ function previewRafTick(now) {
 
 function syncPreviewLoopState() {
   const needsAnimated =
+    state.layout_mode !== 'free' &&
     (state.media_kind === 'video' || state.media_kind === 'gif') &&
     state.media_path &&
     state.pushing &&
@@ -421,13 +432,75 @@ function syncPreviewLoopState() {
   }
 }
 
+function stopFreePreviewLoop() {
+  if (freePreviewTimer !== null) {
+    clearInterval(freePreviewTimer);
+    freePreviewTimer = null;
+  }
+}
+
+async function fetchFreePreviewFrame() {
+  if (state.layout_mode !== 'free' || freePreviewInFlight) return;
+  freePreviewInFlight = true;
+  try {
+    const buf = await invoke('get_preview_frame');
+    if (buf && buf.byteLength === 480 * 480 * 4 && previewCtx && state.layout_mode === 'free') {
+      if (previewCanvas.width !== 480 || previewCanvas.height !== 480) {
+        previewCanvas.width = 480;
+        previewCanvas.height = 480;
+      }
+      const imgData = new ImageData(new Uint8ClampedArray(buf), 480, 480);
+      previewCtx.putImageData(imgData, 0, 0);
+    }
+  } catch (_) {
+  } finally {
+    freePreviewInFlight = false;
+  }
+}
+
+function syncFreePreviewLoopState() {
+  const active = state.layout_mode === 'free' && document.visibilityState === 'visible';
+  if (active) {
+    if (freePreviewTimer === null) {
+      fetchFreePreviewFrame();
+      freePreviewTimer = setInterval(fetchFreePreviewFrame, 100);
+    }
+  } else {
+    stopFreePreviewLoop();
+  }
+}
+
+function refreshPreviewLoops() {
+  syncPreviewLoopState();
+  syncFreePreviewLoopState();
+}
+
 function updatePreviewMedia() {
   lcdScreen.style.filter = `brightness(${Math.max(20, state.brightness)}%)`;
+
+  if (state.layout_mode === 'free') {
+    stopVideoPreviewLoop();
+    previewImg.style.display = 'none';
+    themeCanvas.style.display = 'none';
+    previewCanvas.style.display = 'block';
+    hudLayer.style.display = 'none';
+    if (previewCanvas.width !== 480 || previewCanvas.height !== 480) {
+      previewCanvas.width = 480;
+      previewCanvas.height = 480;
+    }
+    fetchFreePreviewFrame();
+    syncFreePreviewLoopState();
+    return;
+  }
+  stopFreePreviewLoop();
+  hudLayer.style.display = '';
 
   if (state.media_kind === 'builtin' || !state.media_path) {
     stopVideoPreviewLoop();
     previewImg.style.display = 'none';
     previewCanvas.style.display = 'none';
+    previewCanvas.width = 240;
+    previewCanvas.height = 240;
     themeCanvas.style.display = 'block';
     drawBuiltinThemeCanvas(state.builtin_theme);
     return;
@@ -438,6 +511,8 @@ function updatePreviewMedia() {
   if (state.media_kind === 'video' || state.media_kind === 'gif') {
     previewImg.style.display = 'none';
     previewCanvas.style.display = 'block';
+    previewCanvas.width = 240;
+    previewCanvas.height = 240;
     fetchSinglePreviewFrame();
     syncPreviewLoopState();
   } else {
@@ -486,6 +561,14 @@ function renderTelemetry(t) {
   setLiveVal(valGpuUsage, t.gpu_usage != null ? `${t.gpu_usage}%` : '--%', t.gpu_usage != null);
   setLiveVal(valGpuPower, t.gpu_power_w != null ? `${t.gpu_power_w}W` : '--W', t.gpu_power_w != null);
   setLiveVal(valGpuFreq, t.gpu_freq_mhz != null ? `${t.gpu_freq_mhz}M` : '--M', t.gpu_freq_mhz != null);
+
+  if (state.layout_mode === 'free') {
+    // The backend has already composed the widgets with these readings; keep the classic
+    // DOM HUD hidden so it never duplicates the free-layout preview.
+    hudLayer.style.display = 'none';
+    return;
+  }
+  hudLayer.style.display = '';
 
   // Match HUD theme & layout 1:1 with Rust compositor
   const isLightHud = state.media_kind === 'builtin' && LIGHT_THEMES.has(state.builtin_theme);
@@ -556,8 +639,12 @@ function renderDevice(dev) {
   if (dev.connected) {
     devLed.className = 'dev-led on';
     devText.textContent = `${dev.device_name} 已连接`;
-    const isStatic = state.fps === 0 || state.media_kind === 'builtin' || state.media_kind === 'image';
-    stageMeta.textContent = !state.pushing ? '已暂停' : isStatic ? 'STATIC' : `${state.fps} FPS`;
+    if (state.layout_mode === 'free') {
+      stageMeta.textContent = !state.pushing ? '已暂停' : `FREE · ${state.fps === 0 ? 1 : state.fps} FPS`;
+    } else {
+      const isStatic = state.fps === 0 || state.media_kind === 'builtin' || state.media_kind === 'image';
+      stageMeta.textContent = !state.pushing ? '已暂停' : isStatic ? 'STATIC' : `${state.fps} FPS`;
+    }
   } else {
     devLed.className = 'dev-led off';
     devText.textContent = dev.error ? `未连接 (${dev.error})` : '未连接';
@@ -581,6 +668,13 @@ function syncUi() {
   swGpuPower.checked = Boolean(state.show_gpu_power);
   swGpuFreq.checked = Boolean(state.show_gpu_freq);
   swRamUsage.checked = Boolean(state.show_ram_usage);
+  const freeMode = state.layout_mode === 'free';
+  classicControls.hidden = freeMode;
+  freeLayoutPanel.hidden = !freeMode;
+  modeButtons.forEach((btn) => btn.classList.toggle('active', btn.dataset.mode === state.layout_mode));
+  modeHint.textContent = freeMode
+    ? '自由布局：在左侧预览拖动控件 · 右下角手柄缩放 · 自动吸附 4px（按住 Alt 关闭）'
+    : '经典表盘：6 套内置主题与固定 HUD；切换到自由布局可任意拖放控件。';
 
   document.querySelectorAll('#fps-seg .seg-btn').forEach((btn) => {
     btn.classList.toggle('active', Number(btn.dataset.fps) === state.fps);
@@ -601,6 +695,7 @@ function syncUi() {
     fileLabel.textContent = parts[parts.length - 1] || state.media_path;
   }
 
+  freeEditor?.refresh();
   updatePreviewMedia();
   renderTelemetry(lastTelemetry);
   renderDevice(lastDevice);
@@ -620,6 +715,7 @@ function scheduleApply(delayMs = 0, busyMsg = '同步中...') {
       Object.assign(state, snap.config);
       lastCachedFrames = snap.cached_frames;
       cacheMeta.textContent = `缓存 ${snap.cached_frames} 帧`;
+      freeEditor?.refresh();
       renderTelemetry(snap.telemetry);
       renderDevice(snap.device);
       if (state.media_kind === 'video' || state.media_kind === 'gif') {
@@ -641,6 +737,39 @@ function selectLocalFile(path) {
   const msg = state.media_kind === 'video' ? '正在解码视频帧...' : '正在加载媒体...';
   scheduleApply(0, msg);
 }
+
+async function pickFreeMedia() {
+  const selected = await open({
+    multiple: false,
+    filters: [
+      {
+        name: 'Media (Video / GIF / Image)',
+        extensions: ['mp4', 'mov', 'mkv', 'webm', 'avi', 'gif', 'png', 'jpg', 'jpeg', 'webp', 'bmp'],
+      },
+    ],
+  });
+  if (typeof selected === 'string') {
+    selectLocalFile(selected);
+  }
+}
+
+freeEditor = createFreeLayoutEditor({
+  state,
+  scheduleApply,
+  syncUi,
+  pickMedia: pickFreeMedia,
+});
+
+// Classic watch faces / HUD vs. editable free-layout canvas
+modeButtons.forEach((btn) => {
+  btn.addEventListener('click', () => {
+    const mode = btn.dataset.mode;
+    if (state.layout_mode === mode) return;
+    state.layout_mode = mode;
+    syncUi();
+    scheduleApply(0, mode === 'free' ? '切换到自由布局...' : '切换到经典表盘...');
+  });
+});
 
 // Theme buttons
 document.querySelectorAll('#theme-grid .theme-btn').forEach((btn) => {
@@ -757,11 +886,11 @@ try {
 
 // Redraw builtin canvas crisply on resize & smoothly scale maximized/4K viewports
 window.addEventListener('resize', updateViewportScale);
-window.addEventListener('focus', syncPreviewLoopState);
-window.addEventListener('blur', syncPreviewLoopState);
-document.addEventListener('visibilitychange', syncPreviewLoopState);
+window.addEventListener('focus', refreshPreviewLoops);
+window.addEventListener('blur', refreshPreviewLoops);
+document.addEventListener('visibilitychange', refreshPreviewLoops);
 new ResizeObserver(() => {
-  if (state.media_kind === 'builtin') {
+  if (state.layout_mode !== 'free' && state.media_kind === 'builtin') {
     drawBuiltinThemeCanvas(state.builtin_theme);
   }
 }).observe(themeCanvas);

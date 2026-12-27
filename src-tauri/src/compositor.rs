@@ -1,6 +1,7 @@
 use crate::telemetry::TelemetrySnapshot;
 use crate::usb_display::{FRAME_BYTES, FRAME_HEIGHT, FRAME_WIDTH};
-use ab_glyph::{Font, FontArc, PxScale, ScaleFont};
+use crate::free_layout::{self, FreeLayout, LayoutMode};
+use ab_glyph::{Font, FontArc, FontVec, PxScale, ScaleFont};
 use image::codecs::gif::GifDecoder;
 use image::imageops::FilterType;
 use image::{AnimationDecoder, DynamicImage, GenericImageView};
@@ -55,6 +56,9 @@ pub struct DisplayConfig {
     pub brightness: u8,
     pub pushing: bool,
     pub swap_rb: bool,
+    /// `classic` keeps the original watch faces/HUD; `free` renders the editable widget canvas.
+    pub layout_mode: LayoutMode,
+    pub free_layout: FreeLayout,
     pub show_cpu_temp: bool,
     pub show_cpu_usage: bool,
     pub show_cpu_power: bool,
@@ -77,6 +81,8 @@ impl Default for DisplayConfig {
             brightness: 88,
             pushing: true,
             swap_rb: false,
+            layout_mode: LayoutMode::Classic,
+            free_layout: FreeLayout::default(),
             show_cpu_temp: true,
             show_cpu_usage: true,
             show_cpu_power: false,
@@ -101,6 +107,8 @@ pub struct FrameCompositor {
     frames_rgb565: Vec<Vec<u16>>,
     frame_index: usize,
     font: Option<FontArc>,
+    /// CJK-capable face used only for free-layout captions; classic themes keep their original font.
+    free_font: Option<FontArc>,
     /// Reusable working RGB565 pixel buffer (zero per-frame heap allocation)
     work_pixels: Vec<u16>,
     /// Reusable wire byte buffer (460,800 bytes)
@@ -110,11 +118,13 @@ pub struct FrameCompositor {
 impl FrameCompositor {
     pub fn new(initial_theme: &BuiltinTheme) -> Self {
         let font = load_system_font();
+        let free_font = load_free_layout_font();
         let frames = vec![generate_builtin_theme(initial_theme)];
         Self {
             frames_rgb565: frames,
             frame_index: 0,
             font,
+            free_font,
             work_pixels: vec![0u16; PIXEL_COUNT],
             out_bytes: vec![0u8; FRAME_BYTES],
         }
@@ -163,6 +173,21 @@ impl FrameCompositor {
         rgba
     }
 
+    /// Latest composed free-layout frame as full-resolution RGBA8 for the editor preview.
+    pub fn current_rendered_rgba480(&self) -> Vec<u8> {
+        let mut rgba = vec![0u8; (FRAME_WIDTH * FRAME_HEIGHT * 4) as usize];
+        for (px, dst) in self.work_pixels.iter().zip(rgba.chunks_exact_mut(4)) {
+            let r5 = ((px >> 11) & 0x1F) as u8;
+            let g6 = ((px >> 5) & 0x3F) as u8;
+            let b5 = (px & 0x1F) as u8;
+            dst[0] = (r5 << 3) | (r5 >> 2);
+            dst[1] = (g6 << 2) | (g6 >> 4);
+            dst[2] = (b5 << 3) | (b5 >> 2);
+            dst[3] = 255;
+        }
+        rgba
+    }
+
     /// Compose next frame directly in RGB565 with zero per-frame allocations and integer LUT brightness.
     pub fn render_next_rgb565(
         &mut self,
@@ -184,8 +209,41 @@ impl FrameCompositor {
 
         let is_light_hud = cfg.media_kind == MediaKind::Builtin && cfg.builtin_theme.is_light();
         self.draw_hud(cfg, telemetry, is_light_hud);
+        self.encode_work_pixels(cfg)
+    }
 
-        // Apply brightness + optional RB channel swap via precomputed integer LUT (zero float ops per pixel)
+    /// Free-layout compositor: keep the background source (built-in gradient preset or decoded
+    /// custom media frames), draw freely positioned widgets, then apply the same brightness /
+    /// RGB565 output encoding as classic mode.
+    pub fn render_next_free_layout(
+        &mut self,
+        cfg: &DisplayConfig,
+        telemetry: &TelemetrySnapshot,
+        advance_frame: bool,
+    ) -> &[u8] {
+        let preset_background = cfg.media_kind == MediaKind::Builtin || cfg.media_path.is_none();
+        if preset_background {
+            free_layout::paint_background(&mut self.work_pixels, &cfg.free_layout.background);
+        } else {
+            if self.frames_rgb565.is_empty() {
+                self.frames_rgb565 = vec![generate_builtin_theme(&cfg.builtin_theme)];
+            }
+            if advance_frame && self.frames_rgb565.len() > 1 {
+                self.frame_index = (self.frame_index + 1) % self.frames_rgb565.len();
+            } else if self.frame_index >= self.frames_rgb565.len() {
+                self.frame_index = 0;
+            }
+            let src = &self.frames_rgb565[self.frame_index];
+            self.work_pixels.copy_from_slice(src);
+        }
+        if let Some(font) = self.free_font.clone() {
+            free_layout::render_widgets(&mut self.work_pixels, &font, &cfg.free_layout, telemetry);
+        }
+        self.encode_work_pixels(cfg)
+    }
+
+    /// Apply brightness via integer LUT and encode logical RGB565 little-endian bytes.
+    fn encode_work_pixels(&mut self, cfg: &DisplayConfig) -> &[u8] {
         let b = cfg.brightness.min(100) as u32;
         let mut r_lut = [0u16; 32];
         let mut g_lut = [0u16; 64];
@@ -808,6 +866,26 @@ fn load_system_font() -> Option<FontArc> {
     None
 }
 
+/// Free-layout captions can contain Chinese; Segoe UI Bold has no CJK glyphs. Prefer Microsoft
+/// YaHei Bold (TTC index 0), then YaHei regular / SimHei, and finally the classic font.
+fn load_free_layout_font() -> Option<FontArc> {
+    for path in [r"C:\Windows\Fonts\msyhbd.ttc", r"C:\Windows\Fonts\msyh.ttc"] {
+        if let Ok(bytes) = std::fs::read(path) {
+            if let Ok(font) = FontVec::try_from_vec_and_index(bytes, 0) {
+                return Some(FontArc::new(font));
+            }
+        }
+    }
+    for path in [r"C:\Windows\Fonts\simhei.ttf", r"C:\Windows\Fonts\segoeuib.ttf"] {
+        if let Ok(bytes) = std::fs::read(path) {
+            if let Ok(font) = FontArc::try_from_vec(bytes) {
+                return Some(font);
+            }
+        }
+    }
+    load_system_font()
+}
+
 fn resize_cover_480_to_rgb565(img: &DynamicImage) -> Vec<u16> {
     let (w, h) = img.dimensions();
     let target = FRAME_WIDTH;
@@ -895,12 +973,12 @@ fn decode_video_with_ffmpeg(path: &str, fps: u32, max_frames: usize) -> Result<V
 }
 
 #[inline]
-fn pack_rgb565(r: u8, g: u8, b: u8) -> u16 {
+pub(crate) fn pack_rgb565(r: u8, g: u8, b: u8) -> u16 {
     (((r as u16) & 0xF8) << 8) | (((g as u16) & 0xFC) << 3) | ((b as u16) >> 3)
 }
 
 #[inline]
-fn blend_pixel_565(dst: &mut u16, sr: u8, sg: u8, sb: u8, alpha: u16) {
+pub(crate) fn blend_pixel_565(dst: &mut u16, sr: u8, sg: u8, sb: u8, alpha: u16) {
     if alpha == 0 {
         return;
     }
@@ -976,7 +1054,7 @@ fn draw_capsule_line_565(
     }
 }
 
-fn draw_ring_arc_565(
+pub(crate) fn draw_ring_arc_565(
     pixels: &mut [u16],
     cx: f32,
     cy: f32,
@@ -1016,7 +1094,7 @@ fn draw_ring_arc_565(
     }
 }
 
-fn blend_rounded_rect_565(pixels: &mut [u16], x0: u32, y0: u32, w: u32, h: u32, radius: u32, rgba: [u8; 4]) {
+pub(crate) fn blend_rounded_rect_565(pixels: &mut [u16], x0: u32, y0: u32, w: u32, h: u32, radius: u32, rgba: [u8; 4]) {
     let alpha = rgba[3] as u16;
     let r_sq = (radius * radius) as i32;
 
@@ -1056,7 +1134,7 @@ fn blend_rounded_rect_565(pixels: &mut [u16], x0: u32, y0: u32, w: u32, h: u32, 
 
 }
 
-fn measure_text_width(font: &FontArc, scale: PxScale, text: &str) -> f32 {
+pub(crate) fn measure_text_width(font: &FontArc, scale: PxScale, text: &str) -> f32 {
     let scaled = font.as_scaled(scale);
     let mut total_w = 0.0f32;
     let mut prev = None;

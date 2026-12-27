@@ -1,9 +1,11 @@
 mod compositor;
+mod free_layout;
 mod pawnio;
 mod telemetry;
 mod usb_display;
 
 use compositor::{decode_media_frames, detect_media_kind, DisplayConfig, FrameCompositor, MediaKind};
+use free_layout::LayoutMode;
 use parking_lot::Mutex;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -86,6 +88,7 @@ fn load_persisted_config() -> DisplayConfig {
     let path = config_file_path();
     if let Ok(text) = std::fs::read_to_string(path) {
         if let Ok(mut cfg) = serde_json::from_str::<DisplayConfig>(&text) {
+            cfg.free_layout.sanitize();
             if let Some(ref p) = cfg.media_path {
                 if !std::path::Path::new(p).exists() {
                     cfg.media_kind = MediaKind::Builtin;
@@ -195,7 +198,25 @@ fn spawn_engine_loop(engine: Arc<SharedEngine>) {
             let is_static_mode =
                 cfg.fps == 0 || cfg.media_kind == MediaKind::Image || cfg.media_kind == MediaKind::Builtin;
 
-            if is_static_mode {
+            if cfg.layout_mode == LayoutMode::Free {
+                // Free layout: widgets show live telemetry, so render continuously. In static mode
+                // a 1 Hz cadence is enough for the clock and sensor readings.
+                let frame_start = Instant::now();
+                let mut comp = engine.compositor.lock();
+                let frame = comp.render_next_free_layout(&cfg, &telem, cfg.fps > 0);
+                let pushed = usb.push_frame(frame).is_ok();
+                drop(comp);
+                *engine.device.lock() = usb.status();
+                if !pushed {
+                    engine.config_dirty.store(true, Ordering::Relaxed);
+                }
+                let target_fps = if cfg.fps == 0 { 1 } else { cfg.fps.clamp(1, 60) };
+                let interval = Duration::from_millis((1000 / target_fps) as u64);
+                let elapsed = frame_start.elapsed();
+                if elapsed < interval {
+                    std::thread::sleep(interval - elapsed);
+                }
+            } else if is_static_mode {
                 let sec_key = if cfg.media_kind == MediaKind::Builtin && cfg.show_clock {
                     telem.second
                 } else {
@@ -285,6 +306,7 @@ async fn apply_config(
     } else {
         new_config.media_kind = MediaKind::Builtin;
     }
+    new_config.free_layout.sanitize();
 
     let old_config = engine.config.lock().clone();
     let media_changed = old_config.media_kind != new_config.media_kind
@@ -324,7 +346,12 @@ async fn apply_config(
 
 #[tauri::command]
 fn get_preview_frame(engine: tauri::State<'_, Arc<SharedEngine>>) -> tauri::ipc::Response {
-    let bytes = engine.compositor.lock().current_preview_rgba240();
+    let is_free = engine.config.lock().layout_mode == LayoutMode::Free;
+    let bytes = if is_free {
+        engine.compositor.lock().current_rendered_rgba480()
+    } else {
+        engine.compositor.lock().current_preview_rgba240()
+    };
     tauri::ipc::Response::new(bytes)
 }
 

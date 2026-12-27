@@ -674,6 +674,184 @@
     .switch input:checked + .slider { background: var(--accent); }
     .switch input:checked + .slider::before { transform: translateX(16px); }
 
+    /* Layout mode switch + free-layout editor */
+    .mode-card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 8px 12px;
+      box-shadow: var(--shadow-sm);
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      flex-shrink: 0;
+    }
+    .mode-seg { flex-shrink: 0; }
+    .mode-seg .seg-btn { padding: 6px 14px; font-family: var(--sans); font-size: 12px; }
+    .mode-hint {
+      font-size: 11px;
+      color: var(--muted);
+      line-height: 1.35;
+      min-width: 0;
+    }
+    .classic-controls {
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+      min-height: 0;
+      flex: 1;
+    }
+    .classic-controls[hidden], .free-panel[hidden], .layout-overlay[hidden] { display: none; }
+    .free-panel {
+      flex: 1;
+      min-height: 0;
+      overflow-y: auto;
+      gap: 8px;
+      padding: 12px 14px;
+      scrollbar-width: thin;
+      scrollbar-color: #cbd5e1 transparent;
+    }
+    .fl-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+    .fl-title { font-size: 12px; font-weight: 700; color: var(--text); }
+    .fl-sub { font-size: 10.5px; color: var(--muted); margin-top: 2px; }
+    .fl-tools { display: flex; gap: 5px; align-items: center; flex-shrink: 0; }
+    .fl-btn {
+      border: 1px solid var(--border-strong);
+      background: var(--surface);
+      color: var(--text-secondary);
+      font-family: var(--sans);
+      font-size: 11px;
+      font-weight: 600;
+      padding: 5px 9px;
+      border-radius: 7px;
+      cursor: pointer;
+      white-space: nowrap;
+      transition: all 0.12s ease;
+    }
+    .fl-btn:hover:not(:disabled) { border-color: var(--accent); color: var(--accent); background: var(--accent-soft); }
+    .fl-btn:disabled { opacity: 0.38; cursor: default; }
+    .fl-btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+    .fl-btn.primary:hover { background: #0369a1; color: #fff; }
+    .fl-btn.danger:hover:not(:disabled) { border-color: var(--rose); color: var(--rose); background: var(--rose-soft); }
+    .fl-btn.icon { padding: 4px 8px; font-size: 14px; line-height: 1.1; }
+    .fl-row { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+    .fl-label { font-size: 11px; color: var(--text-secondary); font-weight: 600; }
+    .fl-select, .fl-input {
+      border: 1px solid var(--border-strong);
+      background: var(--subtle);
+      color: var(--text);
+      border-radius: 7px;
+      padding: 4px 7px;
+      font-family: var(--sans);
+      font-size: 11px;
+      min-width: 0;
+      outline: none;
+    }
+    .fl-select:focus, .fl-input:focus { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent-soft); }
+    .fl-row .fl-select { flex: 1; min-width: 112px; }
+    .fl-file-row { display: flex; align-items: center; min-width: 0; }
+    .fl-file { font-size: 10.5px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
+    .fl-layers {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 5px;
+      padding: 6px;
+      background: var(--subtle);
+      border: 1px solid var(--border);
+      border-radius: 9px;
+      max-height: 78px;
+      overflow-y: auto;
+      min-height: 34px;
+      align-content: flex-start;
+    }
+    .fl-chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      border: 1px solid var(--border);
+      background: var(--surface);
+      color: var(--text-secondary);
+      border-radius: 999px;
+      padding: 3px 8px;
+      font-family: var(--sans);
+      font-size: 10.5px;
+      cursor: pointer;
+      max-width: 142px;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .fl-chip.active { border-color: var(--accent); background: var(--accent-soft); color: var(--accent); font-weight: 700; }
+    .fl-dot { width: 7px; height: 7px; border-radius: 50%; flex-shrink: 0; box-shadow: inset 0 0 0 1px rgba(15, 23, 42, 0.18); }
+    .fl-props {
+      border-top: 1px solid var(--border);
+      padding-top: 8px;
+      transition: opacity 0.12s ease;
+    }
+    .fl-props.disabled { opacity: 0.38; pointer-events: none; }
+    .fl-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 6px 10px; }
+    .fl-geometry { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; }
+    .fl-field { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+    .fl-field.span2 { grid-column: 1 / -1; }
+    .fl-field > label { font-size: 10px; color: var(--muted); font-weight: 600; display: flex; justify-content: space-between; gap: 4px; }
+    .fl-field output { font-family: var(--mono); color: var(--accent); font-weight: 600; }
+    .fl-field .fl-select, .fl-field .fl-input { width: 100%; padding: 4px 6px; }
+    .fl-field input[type="number"] { font-family: var(--mono); }
+    .fl-field input[type="color"] { width: 100%; height: 24px; padding: 1px 2px; border: 1px solid var(--border-strong); border-radius: 6px; background: var(--subtle); cursor: pointer; }
+    .fl-field input[type="range"] { width: 100%; accent-color: var(--accent); cursor: pointer; height: 16px; }
+    .fl-check { flex-direction: row; align-items: flex-end; padding-bottom: 4px; }
+    .fl-check label { display: flex; align-items: center; gap: 5px; font-size: 11px; color: var(--text-secondary); cursor: pointer; }
+    .fl-check input { accent-color: var(--accent); }
+
+    /* Hit boxes over the live backend preview while in free-layout mode */
+    .layout-overlay {
+      position: absolute;
+      inset: 0;
+      z-index: 6;
+      touch-action: none;
+      overflow: hidden;
+    }
+    .fl-box {
+      position: absolute;
+      border: 1px solid transparent;
+      cursor: move;
+      touch-action: none;
+      transition: border-color 0.1s ease, background 0.1s ease;
+    }
+    .fl-box:hover { border-color: rgba(56, 189, 248, 0.75); background: rgba(56, 189, 248, 0.06); }
+    .fl-box.selected {
+      border: 1.5px solid #38bdf8;
+      background: rgba(56, 189, 248, 0.07);
+      box-shadow: 0 0 0 1px rgba(15, 23, 42, 0.35);
+    }
+    .fl-box-tag {
+      position: absolute;
+      left: 2px;
+      top: 2px;
+      padding: 1px 5px;
+      border-radius: 4px;
+      background: rgba(2, 132, 199, 0.88);
+      color: #fff;
+      font-size: 9px;
+      font-weight: 700;
+      line-height: 1.5;
+      white-space: nowrap;
+      pointer-events: none;
+    }
+    .fl-resize {
+      position: absolute;
+      right: -6px;
+      bottom: -6px;
+      width: 14px;
+      height: 14px;
+      border-radius: 4px;
+      background: #0284c7;
+      border: 2px solid #fff;
+      box-shadow: 0 1px 4px rgba(15, 23, 42, 0.35);
+      cursor: nwse-resize;
+      touch-action: none;
+    }
+
     /* Footer */
     .footer-note {
       font-size: 11px;
@@ -757,6 +935,7 @@
                   <div class="hud-bottom-ram" id="hud-bottom-ram" style="display:none">RAM --%</div>
                 </div>
               </div>
+              <div class="layout-overlay" id="layout-overlay" hidden></div>
             </div>
           </div>
         </div>
@@ -790,6 +969,15 @@
 
       <!-- Right Column: Builtin Themes + Unified Dropzone + Live Telemetry -->
       <section class="right-col">
+        <div class="mode-card">
+          <div class="seg mode-seg" id="layout-mode-seg">
+            <button class="seg-btn active" data-mode="classic">经典表盘</button>
+            <button class="seg-btn" data-mode="free">自由布局</button>
+          </div>
+          <span class="mode-hint" id="mode-hint">经典表盘：6 套内置主题与固定 HUD；切换到自由布局可任意拖放控件。</span>
+        </div>
+
+        <div class="classic-controls" id="classic-controls">
         <div class="card">
           <div class="card-title">
             <span>内置主题与自定义媒体</span>
@@ -938,6 +1126,88 @@
         <div class="footer-note">
           <span>关闭窗口自动销毁界面，仅留托盘后台低功耗运行</span>
           <span id="cache-meta">缓存 1 帧</span>
+        </div>
+        </div>
+
+        <div class="card free-panel" id="free-layout-panel" hidden>
+          <div class="fl-head">
+            <div>
+              <div class="fl-title">自由布局编辑器</div>
+              <div class="fl-sub">拖动控件移动 · 右下角手柄缩放 · 方向键微调</div>
+            </div>
+            <div class="fl-tools">
+              <button class="fl-btn icon" id="fl-undo" title="撤销 (Ctrl+Z)">↶</button>
+              <button class="fl-btn icon" id="fl-redo" title="重做 (Ctrl+Y)">↷</button>
+              <button class="fl-btn" id="fl-reset">恢复默认</button>
+            </div>
+          </div>
+
+          <div class="fl-row">
+            <span class="fl-label">背景</span>
+            <select class="fl-select" id="fl-bg-preset" title="内置渐变背景"></select>
+            <button class="fl-btn" id="fl-bg-file">选择媒体</button>
+            <button class="fl-btn" id="fl-bg-clear">清除媒体</button>
+          </div>
+          <div class="fl-file-row"><span class="fl-file" id="fl-bg-file-label"></span></div>
+
+          <div class="fl-row">
+            <select class="fl-select" id="fl-add-metric" title="选择要添加的控件类型"></select>
+            <button class="fl-btn primary" id="fl-add">+ 添加控件</button>
+            <button class="fl-btn" id="fl-duplicate">复制</button>
+            <button class="fl-btn danger" id="fl-delete">删除</button>
+            <button class="fl-btn icon" id="fl-layer-up" title="上移一层">↑</button>
+            <button class="fl-btn icon" id="fl-layer-down" title="下移一层">↓</button>
+          </div>
+
+          <div class="fl-layers" id="fl-layers"></div>
+
+          <div class="fl-props" id="fl-props">
+            <div class="fl-grid">
+              <div class="fl-field">
+                <label for="fl-prop-metric">指标 / 数据</label>
+                <select class="fl-select" id="fl-prop-metric"></select>
+              </div>
+              <div class="fl-field">
+                <label for="fl-prop-style">显示样式</label>
+                <select class="fl-select" id="fl-prop-style"></select>
+              </div>
+              <div class="fl-field">
+                <label for="fl-prop-caption">标题 / 自定义文本</label>
+                <input class="fl-input" id="fl-prop-caption" type="text" maxlength="120" />
+              </div>
+              <div class="fl-field fl-check">
+                <label><input type="checkbox" id="fl-prop-show-label" /> 显示标题</label>
+              </div>
+              <div class="fl-field span2">
+                <div class="fl-geometry">
+                  <div class="fl-field"><label for="fl-prop-x">X</label><input class="fl-input" id="fl-prop-x" type="number" min="0" max="480" /></div>
+                  <div class="fl-field"><label for="fl-prop-y">Y</label><input class="fl-input" id="fl-prop-y" type="number" min="0" max="480" /></div>
+                  <div class="fl-field"><label for="fl-prop-w">宽</label><input class="fl-input" id="fl-prop-w" type="number" min="20" max="480" /></div>
+                  <div class="fl-field"><label for="fl-prop-h">高</label><input class="fl-input" id="fl-prop-h" type="number" min="20" max="480" /></div>
+                </div>
+              </div>
+              <div class="fl-field span2">
+                <label for="fl-prop-size">字号 <output id="fl-size-val">44 px</output></label>
+                <input id="fl-prop-size" type="range" min="10" max="160" step="1" />
+              </div>
+              <div class="fl-field">
+                <label for="fl-prop-limit">满量程（仪表 / 进度条）</label>
+                <input class="fl-input" id="fl-prop-limit" type="number" min="1" max="1000000" />
+              </div>
+              <div class="fl-field">
+                <label for="fl-prop-panel">底板不透明度 <output id="fl-panel-val">0%</output></label>
+                <input id="fl-prop-panel" type="range" min="0" max="100" step="1" />
+              </div>
+              <div class="fl-field">
+                <label for="fl-prop-color">文字颜色</label>
+                <input id="fl-prop-color" type="color" value="#e6f0ff" />
+              </div>
+              <div class="fl-field">
+                <label for="fl-prop-fill">图形 / 进度颜色</label>
+                <input id="fl-prop-fill" type="color" value="#62e8bd" />
+              </div>
+            </div>
+          </div>
         </div>
       </section>
     </main>
