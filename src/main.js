@@ -1,6 +1,14 @@
 import { invoke, convertFileSrc } from '@tauri-apps/api/core';
 import { getCurrentWebviewWindow } from '@tauri-apps/api/webviewWindow';
+import { getCurrentWindow } from '@tauri-apps/api/window';
 import { open } from '@tauri-apps/plugin-dialog';
+import {
+  APPEARANCE_LABELS,
+  normalizeAppearance,
+  readStoredAppearance,
+  resolveAppearance,
+  storeAppearance,
+} from './appearance.js';
 import { createFreeLayoutEditor, normalizeRotation } from './free-layout.js';
 
 const state = {
@@ -103,6 +111,14 @@ const freeLayoutPanel = document.getElementById('free-layout-panel');
 const modeButtons = document.querySelectorAll('#layout-mode-seg .seg-btn');
 let freeEditor = null;
 
+const appearanceTrigger = document.getElementById('appearance-trigger');
+const appearanceMenu = document.getElementById('appearance-menu');
+const appearanceOptions = Array.from(document.querySelectorAll('.appearance-option'));
+const systemDarkQuery = window.matchMedia('(prefers-color-scheme: dark)');
+let appearanceMode = normalizeAppearance(
+  document.documentElement.dataset.themeMode || readStoredAppearance(window.localStorage)
+);
+
 const valClock = document.getElementById('val-clock');
 const valCpuUsage = document.getElementById('val-cpu-usage');
 const valCpuTemp = document.getElementById('val-cpu-temp');
@@ -151,6 +167,104 @@ function applyScreenRotation() {
   const angle = normalizeRotation(state.rotation);
   state.rotation = angle;
   rotationButtons.forEach((btn) => btn.classList.toggle('active', Number(btn.dataset.rotation) === angle));
+}
+
+function syncNativeWindowTheme() {
+  if (!window.__TAURI_INTERNALS__) return;
+  try {
+    const result = getCurrentWindow().setTheme(appearanceMode === 'system' ? null : appearanceMode);
+    Promise.resolve(result).catch(() => {});
+  } catch (_) {}
+}
+
+function applyAppearance(mode, { persist = false, native = false } = {}) {
+  appearanceMode = normalizeAppearance(mode);
+  const resolved = resolveAppearance(appearanceMode, systemDarkQuery.matches);
+  const root = document.documentElement;
+  root.dataset.themeMode = appearanceMode;
+  root.dataset.theme = resolved;
+  document
+    .querySelector('meta[name="theme-color"]')
+    ?.setAttribute('content', resolved === 'dark' ? '#090f1b' : '#f3f5f8');
+
+  const label = APPEARANCE_LABELS[appearanceMode];
+  appearanceTrigger.dataset.mode = appearanceMode;
+  appearanceTrigger.title = `界面外观：${label}`;
+  appearanceTrigger.setAttribute('aria-label', `界面外观：${label}`);
+  appearanceOptions.forEach((option) => {
+    option.setAttribute('aria-checked', String(option.dataset.appearance === appearanceMode));
+  });
+
+  if (persist) storeAppearance(appearanceMode, window.localStorage);
+  if (native) syncNativeWindowTheme();
+}
+
+function openAppearanceMenu() {
+  appearanceMenu.hidden = false;
+  appearanceTrigger.setAttribute('aria-expanded', 'true');
+  const selected = appearanceOptions.find((option) => option.getAttribute('aria-checked') === 'true');
+  (selected || appearanceOptions[0])?.focus();
+}
+
+function closeAppearanceMenu({ restoreFocus = false } = {}) {
+  if (appearanceMenu.hidden) return;
+  appearanceMenu.hidden = true;
+  appearanceTrigger.setAttribute('aria-expanded', 'false');
+  if (restoreFocus) appearanceTrigger.focus();
+}
+
+function setupAppearanceControls() {
+  applyAppearance(appearanceMode, { native: true });
+
+  appearanceTrigger.addEventListener('click', () => {
+    if (appearanceMenu.hidden) openAppearanceMenu();
+    else closeAppearanceMenu();
+  });
+
+  appearanceOptions.forEach((option) => {
+    option.addEventListener('click', () => {
+      applyAppearance(option.dataset.appearance, { persist: true, native: true });
+      closeAppearanceMenu({ restoreFocus: true });
+    });
+  });
+
+  appearanceMenu.addEventListener('keydown', (event) => {
+    const count = appearanceOptions.length;
+    const currentIndex = appearanceOptions.indexOf(document.activeElement);
+    if (event.key === 'ArrowDown') {
+      event.preventDefault();
+      appearanceOptions[currentIndex < 0 ? 0 : (currentIndex + 1) % count]?.focus();
+    } else if (event.key === 'ArrowUp') {
+      event.preventDefault();
+      appearanceOptions[currentIndex < 0 ? count - 1 : (currentIndex - 1 + count) % count]?.focus();
+    } else if (event.key === 'Home') {
+      event.preventDefault();
+      appearanceOptions[0]?.focus();
+    } else if (event.key === 'End') {
+      event.preventDefault();
+      appearanceOptions[count - 1]?.focus();
+    } else if (event.key === 'Escape') {
+      event.preventDefault();
+      closeAppearanceMenu({ restoreFocus: true });
+    } else if (event.key === 'Tab') {
+      closeAppearanceMenu();
+    }
+  });
+
+  document.addEventListener('pointerdown', (event) => {
+    if (!appearanceMenu.hidden && !event.target?.closest?.('.appearance-wrap')) {
+      closeAppearanceMenu();
+    }
+  });
+
+  const handleSystemThemeChange = () => {
+    if (appearanceMode === 'system') applyAppearance('system');
+  };
+  if (typeof systemDarkQuery.addEventListener === 'function') {
+    systemDarkQuery.addEventListener('change', handleSystemThemeChange);
+  } else if (typeof systemDarkQuery.addListener === 'function') {
+    systemDarkQuery.addListener(handleSystemThemeChange);
+  }
 }
 
 function updateViewportScale() {
@@ -706,6 +820,7 @@ function renderDevice(dev) {
     devText.textContent = dev.error ? `未连接 (${dev.error})` : '未连接';
     stageMeta.textContent = 'OFFLINE';
   }
+  devText.title = devText.textContent;
 }
 
 function syncUi() {
@@ -968,6 +1083,7 @@ new ResizeObserver(() => {
     drawBuiltinThemeCanvas(state.builtin_theme);
   }
 }).observe(themeCanvas);
+setupAppearanceControls();
 updateViewportScale();
 
 async function poll() {

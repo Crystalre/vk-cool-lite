@@ -1,6 +1,6 @@
 [package]
 name = "vk-cool-lite"
-version = "0.5.0"
+version = "0.6.0"
 description = "Ultra-lightweight AIO LCD controller for Valkyrie VK V36 AMG (MS9132, 480x480)"
 authors = ["ysyms"]
 edition = "2021"
