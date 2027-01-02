@@ -7,7 +7,8 @@
 //! classic themes stay untouched.
 
 use crate::compositor::{
-    blend_pixel_565, blend_rounded_rect_565, draw_ring_arc_565, measure_text_width, pack_rgb565,
+    blend_pixel_565, blend_rounded_rect_565, draw_ring_arc_565, measure_text_width,
+    pack_rgb565_dithered,
 };
 use crate::telemetry::TelemetrySnapshot;
 use ab_glyph::{point, Font, FontArc, PxScale, ScaleFont};
@@ -619,10 +620,13 @@ pub fn paint_background(pixels: &mut [u16], preset: &str) {
             b += (glow[2] - b) * strength;
             // A faint diagonal sheen gives the flat gradient some depth.
             let sheen = ((fx * 1.7 + fy * 0.9).fract() * PI).sin().abs() * 4.0 - 2.0;
-            let r = (r * r_scale / 255.0 + sheen).clamp(0.0, 255.0) as u8;
-            let g = (g * r_scale / 255.0 + sheen).clamp(0.0, 255.0) as u8;
-            let b = (b * r_scale / 255.0 + sheen).clamp(0.0, 255.0) as u8;
-            pixels[(y as usize) * WIDTH as usize + x as usize] = pack_rgb565(r, g, b);
+            // Round to 8-bit first, then use ordered dithering for the RGB565 step. A plain
+            // truncating pack turns these very smooth gradients into obvious colour bands.
+            let r = (r * r_scale / 255.0 + sheen).clamp(0.0, 255.0).round() as u8;
+            let g = (g * r_scale / 255.0 + sheen).clamp(0.0, 255.0).round() as u8;
+            let b = (b * r_scale / 255.0 + sheen).clamp(0.0, 255.0).round() as u8;
+            pixels[(y as usize) * WIDTH as usize + x as usize] =
+                pack_rgb565_dithered(r, g, b, x as u32, y as u32);
         }
     }
 }
@@ -630,6 +634,8 @@ pub fn paint_background(pixels: &mut [u16], preset: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::compositor::pack_rgb565;
+    use std::collections::HashSet;
 
     fn sample_telemetry() -> TelemetrySnapshot {
         TelemetrySnapshot {
@@ -818,4 +824,40 @@ mod tests {
         assert_ne!(before, pixels, "widgets should draw over the background");
         assert!(pixels.iter().any(|&p| p != before[0]));
     }
+
+    #[test]
+    fn gradient_backgrounds_use_ordered_dithering_instead_of_flat_bands() {
+        let mut pixels = vec![0u16; (WIDTH * HEIGHT) as usize];
+        paint_background(&mut pixels, "midnight");
+
+        // A 4x4 patch at the top-left is almost constant before quantisation. With ordered
+        // dithering it must contain more than one RGB565 level; without it the same patch
+        // collapses to a single flat colour and long bands are visible across the frame.
+        let mut tile = HashSet::new();
+        for y in 0..4usize {
+            for x in 0..4usize {
+                tile.insert(pixels[y * WIDTH as usize + x]);
+            }
+        }
+        assert!(
+            tile.len() > 1,
+            "midnight gradient patch should be dithered, got {} level(s)",
+            tile.len()
+        );
+
+        // Neighbouring rows/columns in the gradient should not alternate between giant
+        // single-colour bands. Sample a 64-pixel run where the ideal value moves by well
+        // under one RGB565 step.
+        let mut run = HashSet::new();
+        let row = 120usize;
+        for x in 120..184usize {
+            run.insert(pixels[row * WIDTH as usize + x]);
+        }
+        assert!(
+            run.len() >= 3,
+            "expected dither transitions across the smooth background run, got {} level(s)",
+            run.len()
+        );
+    }
+
 }

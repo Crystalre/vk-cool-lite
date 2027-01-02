@@ -9,6 +9,7 @@ import {
   resolveAppearance,
   storeAppearance,
 } from './appearance.js';
+import { fillAuroraBackground } from './aurora-background.js';
 import { createFreeLayoutEditor, normalizeRotation } from './free-layout.js';
 
 const state = {
@@ -284,6 +285,21 @@ function updateViewportScale() {
 
 const LIGHT_THEMES = new Set(['glacier', 'daylight', 'sky', 'mint']);
 
+let auroraBackgroundCanvas = null;
+
+function getAuroraBackgroundCanvas() {
+  if (auroraBackgroundCanvas) return auroraBackgroundCanvas;
+  const canvas = document.createElement('canvas');
+  canvas.width = 480;
+  canvas.height = 480;
+  const ctx = canvas.getContext('2d', { alpha: false });
+  const image = ctx.createImageData(480, 480);
+  fillAuroraBackground(image.data, 480, 480);
+  ctx.putImageData(image, 0, 0);
+  auroraBackgroundCanvas = canvas;
+  return canvas;
+}
+
 /**
  * Draw crisp procedural 480x480-equivalent builtin theme + live ticking second hand onto HiDPI 2D canvas.
  * Matches Rust compositor 1:1 with zero GPU decode overhead (updates only at 1 Hz when second ticks).
@@ -375,18 +391,15 @@ function drawBuiltinThemeCanvas(theme) {
     ctx.beginPath(); ctx.arc(cx, cy, 156 * s, 0, Math.PI * 2); ctx.fill();
     drawTicks('#064e3b', 'rgba(110,175,150,0.62)', '#10b981');
   } else if (theme === 'aurora') {
-    ctx.fillStyle = '#0a1222';
-    ctx.fillRect(0, 0, size, size);
-    const g1 = ctx.createRadialGradient(size * 0.28, size * 0.42, 0, size * 0.28, size * 0.42, size * 0.55);
-    g1.addColorStop(0, 'rgba(20, 184, 166, 0.65)');
-    g1.addColorStop(1, 'rgba(20, 184, 166, 0)');
-    ctx.fillStyle = g1;
-    ctx.fillRect(0, 0, size, size);
-    const g2 = ctx.createRadialGradient(size * 0.72, size * 0.62, 0, size * 0.72, size * 0.62, size * 0.55);
-    g2.addColorStop(0, 'rgba(129, 140, 248, 0.58)');
-    g2.addColorStop(1, 'rgba(129, 140, 248, 0)');
-    ctx.fillStyle = g2;
-    ctx.fillRect(0, 0, size, size);
+    // The cooler renders a wavy two-band aurora backdrop. Use the exact same pixel
+    // formula and RGB565 dithering as the Rust compositor, then add the dial overlay
+    // below. Drawing the cached 480x480 texture scaled keeps the background static
+    // while only the second arc/clocks are redrawn each tick.
+    ctx.save();
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = 'high';
+    ctx.drawImage(getAuroraBackgroundCanvas(), 0, 0, size, size);
+    ctx.restore();
     ctx.fillStyle = 'rgba(10, 18, 34, 0.58)';
     ctx.beginPath(); ctx.arc(cx, cy, 162 * s, 0, Math.PI * 2); ctx.fill();
     ctx.strokeStyle = 'rgba(51, 65, 85, 0.78)';

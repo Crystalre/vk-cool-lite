@@ -14,6 +14,14 @@ use std::process::{Command, Stdio};
 const CREATE_NO_WINDOW: u32 = 0x08000000;
 const PIXEL_COUNT: usize = (FRAME_WIDTH * FRAME_HEIGHT) as usize;
 
+/// 4x4 Bayer matrix for ordered dithering. Values 0..15 map uniformly onto [0, 1).
+const BAYER_4X4: [[u32; 4]; 4] = [
+    [0, 8, 2, 10],
+    [12, 4, 14, 6],
+    [3, 11, 1, 9],
+    [15, 7, 13, 5],
+];
+
 /// Normalize a user-supplied rotation to one of the four supported clockwise quadrants.
 pub fn normalize_rotation(angle: u16) -> u16 {
     match angle % 360 {
@@ -219,17 +227,31 @@ impl FrameCompositor {
         let w = FRAME_WIDTH as usize;
         for py in 0..PH {
             let sy = py * 2;
-            let row_off = sy * w;
             let dst_row = py * PW * 4;
             for px_x in 0..PW {
-                let px = src[row_off + px_x * 2];
-                let r5 = ((px >> 11) & 0x1F) as u8;
-                let g6 = ((px >> 5) & 0x3F) as u8;
-                let b5 = (px & 0x1F) as u8;
+                let sx = px_x * 2;
+                // Box-filter each 2x2 source block instead of picking the top-left sample.
+                // This both avoids aliasing and averages the ordered dither pattern back to
+                // its intended smooth color in the half-resolution preview.
+                let mut r_sum = 0u32;
+                let mut g_sum = 0u32;
+                let mut b_sum = 0u32;
+                for dy in 0..2 {
+                    let row_off = (sy + dy) * w;
+                    for dx in 0..2 {
+                        let px = src[row_off + sx + dx];
+                        let r5 = ((px >> 11) & 0x1F) as u32;
+                        let g6 = ((px >> 5) & 0x3F) as u32;
+                        let b5 = (px & 0x1F) as u32;
+                        r_sum += (r5 << 3) | (r5 >> 2);
+                        g_sum += (g6 << 2) | (g6 >> 4);
+                        b_sum += (b5 << 3) | (b5 >> 2);
+                    }
+                }
                 let di = dst_row + px_x * 4;
-                rgba[di] = (r5 << 3) | (r5 >> 2);
-                rgba[di + 1] = (g6 << 2) | (g6 >> 4);
-                rgba[di + 2] = (b5 << 3) | (b5 >> 2);
+                rgba[di] = ((r_sum + 2) >> 2) as u8;
+                rgba[di + 1] = ((g_sum + 2) >> 2) as u8;
+                rgba[di + 2] = ((b_sum + 2) >> 2) as u8;
                 rgba[di + 3] = 255;
             }
         }
@@ -798,7 +820,13 @@ fn generate_builtin_theme(theme: &BuiltinTheme) -> Vec<u16> {
                     let r = 244.0 - t * 24.0;
                     let g = 249.0 - t * 14.0;
                     let b = 255.0 - t * 6.0;
-                    pixels[(y * FRAME_WIDTH + x) as usize] = pack_rgb565(r as u8, g as u8, b as u8);
+                    pixels[(y * FRAME_WIDTH + x) as usize] = pack_rgb565_dithered(
+                        r.clamp(0.0, 255.0).round() as u8,
+                        g.clamp(0.0, 255.0).round() as u8,
+                        b.clamp(0.0, 255.0).round() as u8,
+                        x,
+                        y,
+                    );
                 }
             }
             // Crisp pure-white raised dial face + bold ocean-blue rim + 12 bold hour ticks
@@ -814,7 +842,13 @@ fn generate_builtin_theme(theme: &BuiltinTheme) -> Vec<u16> {
                     let r = 253.0 - v * 10.0;
                     let g = 252.0 - v * 12.0;
                     let b = 248.0 - v * 16.0;
-                    pixels[(y * FRAME_WIDTH + x) as usize] = pack_rgb565(r as u8, g as u8, b as u8);
+                    pixels[(y * FRAME_WIDTH + x) as usize] = pack_rgb565_dithered(
+                        r.clamp(0.0, 255.0).round() as u8,
+                        g.clamp(0.0, 255.0).round() as u8,
+                        b.clamp(0.0, 255.0).round() as u8,
+                        x,
+                        y,
+                    );
                 }
             }
             fill_circle_565(&mut pixels, cx, cy, 162.0, [255, 255, 255, 230]);
@@ -836,7 +870,13 @@ fn generate_builtin_theme(theme: &BuiltinTheme) -> Vec<u16> {
                     let r = 207.0 + t * 44.0;
                     let g = 235.0 + t * 18.0;
                     let b = 254.0;
-                    pixels[(y * FRAME_WIDTH + x) as usize] = pack_rgb565(r.min(255.0) as u8, g.min(255.0) as u8, b as u8);
+                    pixels[(y * FRAME_WIDTH + x) as usize] = pack_rgb565_dithered(
+                        r.clamp(0.0, 255.0).round() as u8,
+                        g.clamp(0.0, 255.0).round() as u8,
+                        b as u8,
+                        x,
+                        y,
+                    );
                 }
             }
             fill_circle_565(&mut pixels, cx, cy, 162.0, [255, 255, 255, 236]);
@@ -858,7 +898,13 @@ fn generate_builtin_theme(theme: &BuiltinTheme) -> Vec<u16> {
                     let r = 236.0 - t * 28.0;
                     let g = 253.0 - t * 10.0;
                     let b = 245.0 - t * 18.0;
-                    pixels[(y * FRAME_WIDTH + x) as usize] = pack_rgb565(r as u8, g as u8, b as u8);
+                    pixels[(y * FRAME_WIDTH + x) as usize] = pack_rgb565_dithered(
+                        r.clamp(0.0, 255.0).round() as u8,
+                        g.clamp(0.0, 255.0).round() as u8,
+                        b.clamp(0.0, 255.0).round() as u8,
+                        x,
+                        y,
+                    );
                 }
             }
             fill_circle_565(&mut pixels, cx, cy, 160.0, [167, 243, 208, 255]);
@@ -881,10 +927,12 @@ fn generate_builtin_theme(theme: &BuiltinTheme) -> Vec<u16> {
                     let r = (10.0 + band1 * 22.0 + band2 * 95.0) * vig;
                     let g = (18.0 + band1 * 185.0 + band2 * 105.0) * vig;
                     let b = (36.0 + band1 * 210.0 + band2 * 225.0) * vig;
-                    pixels[(y * FRAME_WIDTH + x) as usize] = pack_rgb565(
-                        r.clamp(0.0, 255.0) as u8,
-                        g.clamp(0.0, 255.0) as u8,
-                        b.clamp(0.0, 255.0) as u8,
+                    pixels[(y * FRAME_WIDTH + x) as usize] = pack_rgb565_dithered(
+                        r.clamp(0.0, 255.0).round() as u8,
+                        g.clamp(0.0, 255.0).round() as u8,
+                        b.clamp(0.0, 255.0).round() as u8,
+                        x,
+                        y,
                     );
                 }
             }
@@ -902,7 +950,13 @@ fn generate_builtin_theme(theme: &BuiltinTheme) -> Vec<u16> {
                     let r = 13.0 + radial * 18.0;
                     let g = 18.0 + radial * 24.0;
                     let b = 28.0 + radial * 32.0;
-                    pixels[(y * FRAME_WIDTH + x) as usize] = pack_rgb565(r as u8, g as u8, b as u8);
+                    pixels[(y * FRAME_WIDTH + x) as usize] = pack_rgb565_dithered(
+                        r.clamp(0.0, 255.0).round() as u8,
+                        g.clamp(0.0, 255.0).round() as u8,
+                        b.clamp(0.0, 255.0).round() as u8,
+                        x,
+                        y,
+                    );
                 }
             }
             fill_circle_565(&mut pixels, cx, cy, 160.0, [51, 65, 85, 255]);
@@ -1051,8 +1105,10 @@ fn resize_cover_480_to_rgb565(img: &DynamicImage) -> Vec<u16> {
     let cropped = resized.crop_imm(crop_x, crop_y, target, target).to_rgb8();
 
     let mut out = Vec::with_capacity(PIXEL_COUNT);
-    for px in cropped.as_raw().chunks_exact(3) {
-        out.push(pack_rgb565(px[0], px[1], px[2]));
+    for (index, px) in cropped.as_raw().chunks_exact(3).enumerate() {
+        let x = (index as u32) % target;
+        let y = (index as u32) / target;
+        out.push(pack_rgb565_dithered(px[0], px[1], px[2], x, y));
     }
     out
 }
@@ -1128,6 +1184,22 @@ fn decode_video_with_ffmpeg(path: &str, fps: u32, max_frames: usize) -> Result<V
 #[inline]
 pub(crate) fn pack_rgb565(r: u8, g: u8, b: u8) -> u16 {
     (((r as u16) & 0xF8) << 8) | (((g as u16) & 0xFC) << 3) | ((b as u16) >> 3)
+}
+
+/// Pack 8-bit RGB into RGB565 using 4x4 ordered (Bayer) dithering.
+///
+/// Plain RGB565 truncation turns smooth gradients into wide, flat bands. Applying a
+/// per-pixel threshold before quantising keeps the local average colour unbiased while
+/// trading visible stair-step bands for a much finer, less objectionable dither texture.
+#[inline]
+pub(crate) fn pack_rgb565_dithered(r: u8, g: u8, b: u8, x: u32, y: u32) -> u16 {
+    let threshold = BAYER_4X4[(y & 3) as usize][(x & 3) as usize];
+    // floor(channel / 255 * (levels - 1) + threshold / 16), kept in integer arithmetic.
+    // Both 5-bit and 6-bit channels share the 255 * 16 denominator.
+    let r5 = ((r as u32 * 496 + threshold * 255) / 4080).min(31) as u16;
+    let g6 = ((g as u32 * 1008 + threshold * 255) / 4080).min(63) as u16;
+    let b5 = ((b as u32 * 496 + threshold * 255) / 4080).min(31) as u16;
+    (r5 << 11) | (g6 << 5) | b5
 }
 
 #[inline]
@@ -1379,4 +1451,82 @@ mod tests {
         assert_eq!(dst[w - 1], 3);
         assert_eq!(dst[(h - 1) * w + (w - 1)], 4);
     }
+
+    #[test]
+    fn ordered_dither_breaks_up_midpoint_without_changing_average_colour() {
+        use std::collections::HashSet;
+
+        let mut r_levels = HashSet::new();
+        let mut g_levels = HashSet::new();
+        let mut b_levels = HashSet::new();
+        let mut r_sum = 0u32;
+        let mut g_sum = 0u32;
+        let mut b_sum = 0u32;
+        const SAMPLES: u32 = 16 * 16;
+
+        // 128 is almost exactly half-way between adjacent 5-bit levels and just below a
+        // 6-bit midpoint. Ordered dithering must distribute each channel over both
+        // neighbouring levels while keeping the 4x4-tile mean close to the input colour.
+        for y in 0..16u32 {
+            for x in 0..16u32 {
+                let px = pack_rgb565_dithered(128, 128, 128, x, y);
+                let r5 = (px >> 11) & 0x1F;
+                let g6 = (px >> 5) & 0x3F;
+                let b5 = px & 0x1F;
+                r_levels.insert(r5);
+                g_levels.insert(g6);
+                b_levels.insert(b5);
+                r_sum += ((r5 as u32) << 3) | ((r5 as u32) >> 2);
+                g_sum += ((g6 as u32) << 2) | ((g6 as u32) >> 4);
+                b_sum += ((b5 as u32) << 3) | ((b5 as u32) >> 2);
+            }
+        }
+
+        assert_eq!(r_levels, HashSet::from([15u16, 16]));
+        assert_eq!(g_levels, HashSet::from([31u16, 32]));
+        assert_eq!(b_levels, HashSet::from([15u16, 16]));
+        // RGB565 expansion itself has half-step rounding; the tile mean must stay within
+        // half of one 8-bit level of the original input.
+        assert!((r_sum as f32 / SAMPLES as f32 - 128.0).abs() <= 0.51);
+        assert!((g_sum as f32 / SAMPLES as f32 - 128.0).abs() <= 0.51);
+        assert!((b_sum as f32 / SAMPLES as f32 - 128.0).abs() <= 0.51);
+
+        // Exact endpoints stay constant instead of shimmering.
+        for y in 0..4u32 {
+            for x in 0..4u32 {
+                assert_eq!(pack_rgb565_dithered(0, 0, 0, x, y), 0x0000);
+                assert_eq!(pack_rgb565_dithered(255, 255, 255, x, y), 0xFFFF);
+            }
+        }
+    }
+
+    #[test]
+    fn preview_downsample_averages_each_2x2_block() {
+        let mut comp = FrameCompositor::new(&BuiltinTheme::Glacier);
+        let w = FRAME_WIDTH as usize;
+        let h = FRAME_HEIGHT as usize;
+        let mut frame = vec![0u16; PIXEL_COUNT];
+        for y in 0..h {
+            for x in 0..w {
+                frame[y * w + x] = match (x % 2, y % 2) {
+                    (0, 0) => 0xF800, // red
+                    (1, 0) => 0x07E0, // green
+                    (0, 1) => 0x001F, // blue
+                    _ => 0xFFFF,      // white
+                };
+            }
+        }
+        comp.frames_rgb565 = vec![frame];
+        comp.frame_index = 0;
+
+        let rgba = comp.current_preview_rgba240();
+        assert_eq!(rgba.len(), 240 * 240 * 4);
+        // Averaging red/green/blue/white gives neutral mid-grey; nearest-neighbour sampling
+        // would instead return the top-left red sample and make both preview and dither
+        // patterns alias badly.
+        for pixel in rgba.chunks_exact(4).take(1024) {
+            assert_eq!(pixel, [128, 128, 128, 255]);
+        }
+    }
+
 }
